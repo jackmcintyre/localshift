@@ -1275,13 +1275,17 @@ def test_fetch_live_logbook_requests_the_window(monkeypatch):
 
 def test_wait_restart_passes_on_a_logbook_start_with_an_empty_log():
     clock, sleep = _fake_clock()
-    started = datetime(2026, 11, 5, 10, 0, 0)
+    # Relative to the real clock: wait_restart reads datetime.now(), and an
+    # epoch older than LOGBOOK_LIMIT is never read from the logbook, so a fixed
+    # date stopped passing once it fell outside that limit.
+    started = datetime.now().replace(microsecond=0) - timedelta(minutes=5)
+    came_up = (started + timedelta(seconds=30)).astimezone().isoformat()
     reason = dc.wait_restart(
         started,
         30,
         up=lambda: True,
         fetch_log=lambda: [],
-        fetch_logbook=lambda s, e: [_started()],
+        fetch_logbook=lambda s, e: [_started(came_up)],
         sleep=sleep,
         clock=clock,
     )
