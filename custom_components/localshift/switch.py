@@ -154,15 +154,30 @@ class LocalShiftSwitch(SwitchEntity):
     async def async_turn_on(self, **_kwargs) -> None:
         """Turn the switch on."""
         self.coordinator.set_switch_state(self._key, True)
+        if self._key == SWITCH_AUTOMATION_ENABLED:
+            # Issue #1279: hand control back the way the select's "automatic"
+            # pick does. Left set, the override pins the mode at MANUAL (the
+            # select reads `unknown`) and skips the health check, so whatever
+            # the manual pick wrote (backup, a high reserve) stays on the
+            # Powerwall. Cleared BEFORE the options persist below: that write
+            # starts the recompute, which reads the flag as it stands then.
+            self.coordinator.set_manual_override(False, reason="automation_switch_on")
         self.async_write_ha_state()
 
         # Persist state to config entry options
         option_key = f"{SWITCH_STATE_PREFIX}{self._key}"
         new_options = {**self._entry.options, option_key: True}
-        self.hass.config_entries.async_update_entry(self._entry, options=new_options)
+        options_changed = self.hass.config_entries.async_update_entry(
+            self._entry, options=new_options
+        )
 
         if self._key == SWITCH_AUTOMATION_ENABLED:
             _LOGGER.info("LocalShift automation enabled")
+            # HA fires no update listener when the options are unchanged, so
+            # the cleared override would wait for the next tick to take effect.
+            # Same carve-out as the select's "automatic" branch (issue #1029).
+            if not options_changed:
+                await self.coordinator.async_recompute_and_evaluate()
 
         # Persisting the option above fires the entry update listener
         # (_async_options_updated in __init__.py), which is the single
