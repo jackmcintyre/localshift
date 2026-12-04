@@ -1013,6 +1013,15 @@ class StateMachine:
         """
         if override_skip:
             return
+        # A silent energy site reads `unavailable` (or `unknown`): a command now
+        # would go nowhere or land on stale state. Wait for the site to answer;
+        # a later tick retries, without spending a backoff attempt.
+        if data.operation_mode in (None, "", "unknown", "unavailable"):
+            _LOGGER.debug(
+                "Readiness fallback waiting: operation mode reads %r",
+                data.operation_mode,
+            )
+            return
         last = self._readiness_last_attempt
         if last is not None:
             wait = min(

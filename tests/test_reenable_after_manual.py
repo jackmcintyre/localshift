@@ -72,9 +72,15 @@ class PlannerEngine:
 
     def __init__(self, plan_mode: BatteryMode) -> None:
         self.plan_mode = plan_mode
+        # Decision-token evaluations on which the planner commits nothing (no
+        # slots, an invalid SOC, an error): the facade returns before the commit.
+        self.skips = 0
 
     def compute_derived_values(self, data) -> None:
         if ComputationEngine._enter_manual_override(MagicMock(), data):
+            return
+        if self.skips and data.mode_decision_allowed:
+            self.skips -= 1
             return
         OptimizerFacade._commit_or_hold_mode(
             data, self.plan_mode, data.mode_decision_allowed, "optimizer"
@@ -288,6 +294,49 @@ async def test_switch_on_sends_nothing_while_the_site_is_unavailable(
 
     assert powerwall.writes == []
     assert coordinator._state_machine._commanded_mode == BatteryMode.MANUAL
+
+
+@pytest.mark.usefixtures("mock_battery_sleep")
+async def test_switch_on_restores_the_powerwall_when_the_planner_skips(
+    hass, entry, coordinator, powerwall, clock
+):
+    """The planner commits no decision on the hand-back evaluation, and the
+    decision token is spent on it. The Powerwall must still leave the manual
+    mode: nothing may leave MANUAL standing as the wanted mode."""
+    switch, select, states = await _entities(coordinator, entry, hass)
+    await _tick(coordinator, clock)
+    await switch.async_turn_off()
+    await hass.config_entries.async_flush(entry)
+    await select.async_select_option(BatteryMode.GRID_CHARGING.value)
+    await hass.config_entries.async_flush(entry)
+    await _tick(coordinator, clock)
+    assert powerwall.states_by_id[OPERATION_MODE] == "backup"
+
+    coordinator._computation_engine.skips = 1
+    await switch.async_turn_on()
+    await hass.config_entries.async_flush(entry)
+    for _ in range(3):
+        await _tick(coordinator, clock)
+
+    for entity_id, value in SELF_CONSUMPTION_STATE.items():
+        assert _norm(powerwall.states_by_id[entity_id]) == value, (
+            entity_id,
+            powerwall.writes,
+        )
+    assert coordinator._state_machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+    assert None not in states, states
+
+
+async def test_switch_on_when_already_on_is_a_no_op(hass, entry, coordinator):
+    """Turning on an automation switch that is already on (no override set)
+    starts no recompute of its own (#622): nothing is being handed back."""
+    switch, _select, _states = await _entities(coordinator, entry, hass)
+    coordinator.async_recompute_and_evaluate = AsyncMock()
+
+    await switch.async_turn_on()
+
+    assert hass.config_entries.dispatched == 0
+    coordinator.async_recompute_and_evaluate.assert_not_awaited()
 
 
 async def test_switch_on_recomputes_itself_when_the_option_was_already_on(

@@ -153,8 +153,14 @@ class LocalShiftSwitch(SwitchEntity):
 
     async def async_turn_on(self, **_kwargs) -> None:
         """Turn the switch on."""
+        # A hand-back is only real when the override was set: turning on an
+        # already-on automation switch must stay a no-op recompute-wise (#622).
+        handing_back = (
+            self._key == SWITCH_AUTOMATION_ENABLED
+            and self.coordinator.data.manual_override
+        )
         self.coordinator.set_switch_state(self._key, True)
-        if self._key == SWITCH_AUTOMATION_ENABLED:
+        if handing_back:
             # Issue #1279: hand control back the way the select's "automatic"
             # pick does. Left set, the override pins the mode at MANUAL (the
             # select reads `unknown`) and skips the health check, so whatever
@@ -176,7 +182,7 @@ class LocalShiftSwitch(SwitchEntity):
             # HA fires no update listener when the options are unchanged, so
             # the cleared override would wait for the next tick to take effect.
             # Same carve-out as the select's "automatic" branch (issue #1029).
-            if not options_changed:
+            if handing_back and not options_changed:
                 await self.coordinator.async_recompute_and_evaluate()
 
         # Persisting the option above fires the entry update listener

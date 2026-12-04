@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,7 +25,10 @@ from custom_components.localshift.const import (
 )
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.state.machine import StateMachine
-from custom_components.localshift.utils.validation import IntegrationStatus
+from custom_components.localshift.utils.validation import (
+    EntityValidator,
+    IntegrationStatus,
+)
 
 T0 = datetime(2026, 11, 5, 12, 0, 0, tzinfo=timezone(timedelta(hours=11)))
 NOW_PATH = "custom_components.localshift.state.machine.dt_util.now"
@@ -610,3 +614,97 @@ class TestRecoveryHysteresis:
 
         rig.tick(timedelta(seconds=20))
         rig.controller.set_force_charge.assert_awaited_once()
+
+
+_SITE_IDS = {
+    "teslemetry_soc": "sensor.site_soc",
+    "teslemetry_operation_mode": "select.site_operation_mode",
+    "teslemetry_backup_reserve": "number.site_backup_reserve",
+    "teslemetry_allow_export": "select.site_allow_export",
+    "pricing_general_price": "sensor.general_price",
+    "pricing_feed_in_price": "sensor.feed_in_price",
+}
+
+
+class _Site:
+    """Home Assistant states for the validator's required entities."""
+
+    def __init__(self) -> None:
+        self.states = {
+            "sensor.site_soc": "50",
+            "select.site_operation_mode": "autonomous",
+            "number.site_backup_reserve": "50",
+            "select.site_allow_export": "pv_only",
+            "sensor.general_price": "0.20",
+            "sensor.feed_in_price": "0.05",
+        }
+        self.hass = MagicMock()
+        self.hass.states.get = self._get
+
+    def _get(self, entity_id):
+        if entity_id not in self.states:
+            return None
+        return SimpleNamespace(
+            state=self.states[entity_id],
+            attributes={},
+            last_updated=datetime.now(timezone.utc),
+            last_reported=datetime.now(timezone.utc),
+        )
+
+
+class TestFallbackWaitsForASilentSite:
+    """A silent energy site reads `unavailable` (HA 2026.12) or `unknown`. The
+    fallback must not write to it: it skips, and retries once the site answers.
+    Judged with the real entity validator, not one that always says yes."""
+
+    @pytest.mark.parametrize(
+        ("site_state", "refreshed", "validator_allows"),
+        [
+            pytest.param("unavailable", True, False, id="unavailable"),
+            # The entity monitor has not re-checked since the site went quiet.
+            pytest.param("unavailable", False, True, id="unavailable-stale-check"),
+            # The validator does not block `unknown` (a warm-up state) at all.
+            pytest.param("unknown", True, True, id="unknown"),
+        ],
+    )
+    def test_no_write_while_silent_then_one_when_it_answers(
+        self, rig, site_state, refreshed, validator_allows
+    ):
+        site = _Site()
+        validator = EntityValidator(site.hass, _SITE_IDS.get)
+        validator.check_all_entities()
+        assert validator.should_allow_automation(log=False)
+        rig.machine.entity_validator = validator
+        rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+
+        # Prices out and the site silent, well past the confirm window.
+        rig.lose_prices()
+        site.states["select.site_operation_mode"] = site_state
+        rig.data.operation_mode = site_state
+        rig.data.automation_ready_status = {
+            **rig.data.automation_ready_status,
+            "operation_mode": False,
+        }
+        if refreshed:
+            validator.check_all_entities()
+        assert validator.should_allow_automation(log=False) is validator_allows
+
+        rig.tick()
+        rig.tick(CONFIRM)
+        rig.tick(timedelta(minutes=10))
+        rig.tick(timedelta(minutes=10))
+        assert rig.writes == 0
+
+        # The site answers again (prices still out): the fallback lands.
+        site.states["select.site_operation_mode"] = "autonomous"
+        rig.data.operation_mode = "autonomous"
+        rig.data.automation_ready_status = {
+            **rig.data.automation_ready_status,
+            "operation_mode": True,
+        }
+        validator.check_all_entities()
+        rig.tick(timedelta(seconds=60))
+
+        rig.controller.set_self_consumption.assert_awaited_once()
+        assert rig.writes == 1
+        assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
