@@ -274,6 +274,14 @@ class LocalShiftCoordinator:
         """
         now = dt_util.now() if active else None
         self.data.manual_override = active
+        if not active and self.data.active_mode == BatteryMode.MANUAL:
+            # Issue #1279: MANUAL is only the engine's pin while overridden. Left
+            # in place, a planner that commits no decision on the hand-back
+            # evaluation (no slots, bad SOC, an error) keeps it there, and the
+            # state machine sees MANUAL wanted and commanded: stable, with no
+            # health check. SELF_CONSUMPTION differs from the commanded MANUAL,
+            # so its full recipe runs whatever the planner does.
+            self.data.active_mode = BatteryMode.SELF_CONSUMPTION
         self.data.manual_override_set_at = now
         if self._state_machine is not None:
             self._state_machine._manual_override_set_at = now

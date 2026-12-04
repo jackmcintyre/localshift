@@ -100,7 +100,10 @@ class BatteryModeSelect(SelectEntity):
         """
         if self.coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED):
             mode = self.coordinator.data.active_mode
-            if mode is not None:
+            # Issue #1279: MANUAL is not an option, so HA would show `unknown`.
+            # It only lingers here until the planner's next decision replaces
+            # it; self consumption is what the select shows before any plan.
+            if mode is not None and mode != BatteryMode.MANUAL:
                 return mode.value
             return "self_consumption"
         return self._manual_mode

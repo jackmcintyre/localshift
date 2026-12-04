@@ -1013,6 +1013,15 @@ class StateMachine:
         """
         if override_skip:
             return
+        # A silent energy site reads `unavailable` (or `unknown`): a command now
+        # would go nowhere or land on stale state. Wait for the site to answer;
+        # a later tick retries, without spending a backoff attempt.
+        if data.operation_mode in (None, "", "unknown", "unavailable"):
+            _LOGGER.debug(
+                "Readiness fallback waiting: operation mode reads %r",
+                data.operation_mode,
+            )
+            return
         last = self._readiness_last_attempt
         if last is not None:
             wait = min(
@@ -1155,6 +1164,11 @@ class StateMachine:
         data.manual_override = False
         data.manual_override_set_at = None
         self._manual_override_set_at = None
+        # Issue #1279, as in coordinator.set_manual_override: a MANUAL pin left
+        # behind stays wanted if the planner then commits no decision, and the
+        # Powerwall keeps the manual mode. SELF_CONSUMPTION runs its recipe.
+        if data.active_mode == BatteryMode.MANUAL:
+            data.active_mode = BatteryMode.SELF_CONSUMPTION
         # #622 gate replacement: the timeout is a deliberate re-decision point.
         # Without invalidating the fingerprint the facade would keep pinning
         # active_mode at MANUAL until the next genuine price change (up to ~5
