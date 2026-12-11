@@ -30,7 +30,7 @@ The LocalShift integration provides sensors that forecast excess solar productio
 | `negative_fit_window_start` | datetime | When negative FIT begins (or null) |
 | `negative_fit_window_duration_minutes` | int | Duration of negative FIT period |
 | `can_add_load_now` | bool | **Critical** - Is it safe to add load? |
-| `safe_additional_load_kw` | float | Max kW that can be added without grid import: never above `current_excess_rate_kw`, 0 when the plan grid-charges before the demand window, and with `INCREASE_LOAD` never above `recommended_additional_kw` |
+| `safe_additional_load_kw` | float | Max kW that can be added without grid import or a shortfall at window entry: never above `current_excess_rate_kw` or the energy the battery can spare before the window (spread over an hour), 0 when the plan grid-charges before the demand window, and with `INCREASE_LOAD` never above `recommended_additional_kw` |
 | `forecast_confidence` | string | low/medium/high |
 
 ### 2. `sensor.localshift_load_shift_signal`
@@ -55,7 +55,7 @@ The LocalShift integration provides sensors that forecast excess solar productio
 
 `REDUCE_LOAD` is forecast-derived: it is emitted only when `grid_charge_risk` is true, meaning a simulation of the current load shows a shortfall before the demand window. It is no longer emitted from battery SOC alone, so a battery below target with solar surplus forecast reads `INCREASE_LOAD` or `MAINTAIN_LOAD`. Headroom below the 5 kW simulation ceiling is not risk: it is reported as `safe_additional_load_kw`.
 
-`INCREASE_LOAD` is safe to act on literally (#1278). `recommended_additional_kw` is the smallest of: the load the simulation passes, the live surplus (`current_excess_rate_kw`), and the divertible excess energy spread over `recommended_duration_minutes` (never over less than an hour). Values are rounded down to 0.1 kW. The duration ends at the next demand window, and with under 15 minutes to go the signal reads `MAINTAIN_LOAD`. If the plan grid-charges before the next demand window, the signal reads `MAINTAIN_LOAD` ("Plan buys grid energy before the demand window"); if that charge is a top-up to reach the window-entry target, `grid_charge_risk` is true and the signal reads `REDUCE_LOAD`.
+`INCREASE_LOAD` is safe to act on literally (#1278). `recommended_additional_kw` is the smallest of: the load the simulation passes, the live surplus (`current_excess_rate_kw`), and the divertible energy spread over `recommended_duration_minutes` (never over less than an hour). Divertible energy counts only the time before the next demand window: what would be exported before it, plus whatever the battery would hold above the target at window entry. Solar after the window starts does not count. The simulation fails any added load that would leave the battery under target at window entry, whatever the price. Values are rounded down to 0.1 kW. `safe_additional_load_kw` carries the same bounds whatever the signal. The duration ends at the next demand window, and with under 15 minutes to go the signal reads `MAINTAIN_LOAD`. If the plan grid-charges before the next demand window, the signal reads `MAINTAIN_LOAD` ("Plan buys grid energy before the demand window"). If that charge is a top-up to reach the window-entry target, `grid_charge_risk` is true and the signal reads `REDUCE_LOAD` ("Plan tops up from the grid to reach the demand-window target"), including early in the morning when the top-up is hours away.
 
 ### 3. `binary_sensor.localshift_excess_solar_available`
 

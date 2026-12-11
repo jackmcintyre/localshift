@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 
 from homeassistant.config_entries import ConfigEntry
 
@@ -17,7 +17,11 @@ from ..const import (
     DEFAULT_MINIMUM_TARGET_SOC,
 )
 from ..coordinator.data import CoordinatorData
-from .excess_solar import floor_kw, plan_grid_charge_before_window
+from .excess_solar import (
+    floor_kw,
+    next_window_start,
+    plan_grid_charge_before_window,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,6 +91,7 @@ class ExcessSolarSignalsEngine:
             current_soc=data.soc,
             target_pct=target_pct,
             current_hour=current_hour,
+            dw_start_time=demand_window_start,
         )
 
         data.excess_solar_current_hour_kwh = excess_by_windows.get(
@@ -143,24 +148,24 @@ class ExcessSolarSignalsEngine:
         )
         # #1278: the simulator only says which test load avoids grid charging.
         # Anything above the live surplus is drawn from the battery or the grid,
-        # and any load before a planned grid charge is bought from the grid.
+        # anything beyond the energy the battery can spare before the window
+        # leaves it short at window entry, and any load before a planned grid
+        # charge is bought from the grid.
+        before_window_kwh = excess_by_windows.get("excess_before_window_kwh")
         safe_additional_load = min(safe_additional_load, current_excess_kw)
+        if before_window_kwh is not None:
+            # Spread over at least an hour, as the recommendation is.
+            safe_additional_load = min(safe_additional_load, before_window_kwh)
         plan_grid_charge, plan_shortfall_charge = plan_grid_charge_before_window(
-            data.optimizer_decisions
+            data.optimizer_decisions, now_dt
         )
         if plan_grid_charge:
             safe_additional_load = 0.0
-        grid_charge_risk = grid_charge_risk or plan_shortfall_charge
 
-        next_window = now_dt.replace(
-            hour=demand_window_start.hour,
-            minute=demand_window_start.minute,
-            second=0,
-            microsecond=0,
+        minutes_to_window = int(
+            (next_window_start(now_dt, demand_window_start) - now_dt).total_seconds()
+            // 60
         )
-        if next_window <= now_dt:
-            next_window += timedelta(days=1)
-        minutes_to_window = int((next_window - now_dt).total_seconds() // 60)
 
         signal, recommended_kw, duration, reason, confidence = (
             self._compute_load_shift_signal(
@@ -172,6 +177,8 @@ class ExcessSolarSignalsEngine:
                 fill_point_minutes=fill_point_minutes,
                 minutes_to_window=minutes_to_window,
                 plan_grid_charge=plan_grid_charge,
+                plan_shortfall_charge=plan_shortfall_charge,
+                now=now_dt,
             )
         )
         # An INCREASE_LOAD recommendation is also bounded by the energy left over
@@ -180,7 +187,7 @@ class ExcessSolarSignalsEngine:
             safe_additional_load = min(safe_additional_load, recommended_kw)
         safe_additional_load = floor_kw(safe_additional_load)
         data.safe_additional_load_kw = safe_additional_load
-        data.grid_charge_risk = grid_charge_risk
+        data.grid_charge_risk = grid_charge_risk or plan_shortfall_charge
         data.load_shift_signal = signal
         data.load_shift_recommended_kw = round(recommended_kw, 1)
         data.load_shift_recommended_duration_minutes = duration
