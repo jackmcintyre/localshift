@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from datetime import datetime, time, timedelta
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.util import dt as dt_util
@@ -12,6 +14,41 @@ from ..const import BATTERY_CAPACITY_KWH, CHARGE_EFFICIENCY
 from ..coordinator.data import CoordinatorData
 from ..forecast.solar import get_solar_for_15min_slot
 from .price_calculator import get_price_for_slot_or_none
+from .types import PlannerReasonCode
+
+MIN_INCREASE_KW = 0.5
+"""A recommendation must exceed this to be worth acting on."""
+
+MIN_INCREASE_LEAD_MINUTES = 15
+"""No INCREASE_LOAD with less than this left before the demand window (#1278)."""
+
+PLAN_GRID_CHARGE_REASON = "Plan buys grid energy before the demand window"
+
+
+def floor_kw(kw: float) -> float:
+    """Round a kW figure down to 0.1 kW, so a published value never exceeds its bound."""
+    return math.floor(kw * 10 + 1e-9) / 10
+
+
+def plan_grid_charge_before_window(
+    decisions: list[dict[str, Any]],
+) -> tuple[bool, bool]:
+    """Whether the plan grid-charges before its next demand-window slot (#1278).
+
+    Returns ``(grid_charge, shortfall_charge)``: any grid-charge slot ahead of the
+    first demand-window slot, and whether one of them is a top-up to reach the
+    window-entry target (``TARGET_SHORTFALL_RISK``). Extra load before such a slot
+    is bought from the grid, whatever the simulator says.
+    """
+    grid_charge = shortfall_charge = False
+    for decision in decisions:
+        if decision.get("is_demand_window"):
+            break
+        if decision.get("grid_charge"):
+            grid_charge = True
+            if decision.get("reason_code") == PlannerReasonCode.TARGET_SHORTFALL_RISK:
+                shortfall_charge = True
+    return grid_charge, shortfall_charge
 
 
 class ExcessSolarEngine:
@@ -313,6 +350,47 @@ class ExcessSolarEngine:
         # All tested loads are safe
         return safe_load, False
 
+    @staticmethod
+    def _increase_candidate(
+        excess_by_windows: dict[str, float],
+        negative_fit_start: datetime | None,
+        fill_point_minutes: int | None,
+    ) -> tuple[int, float, str, str] | None:
+        """Pick the INCREASE_LOAD case that applies, if any.
+
+        Returns ``(duration_minutes, budget_kwh, reason, confidence)``, where
+        ``budget_kwh`` is the excess energy that can be diverted without leaving
+        the battery short (#1278), or None when there is no excess to shift.
+        """
+        excess_until_full = excess_by_windows.get("excess_until_battery_full_kwh", 0)
+        excess_next_2h = excess_by_windows.get("excess_next_2h_kwh", 0)
+
+        if negative_fit_start is not None and excess_until_full > 2.0:
+            duration = min(
+                int((negative_fit_start - dt_util.now()).total_seconds() / 60), 120
+            )
+            return (
+                max(duration, 30),
+                excess_until_full,
+                f"Excess solar: {excess_until_full:.1f}kWh before negative FIT at {negative_fit_start.strftime('%H:%M')}",
+                "high" if excess_next_2h > 3 else "medium",
+            )
+        if excess_until_full > 1.0:
+            return (
+                min(fill_point_minutes or 60, 120),
+                excess_until_full,
+                f"Excess solar: {excess_until_full:.1f}kWh before battery full",
+                "medium",
+            )
+        if excess_next_2h > 2.0:
+            return (
+                60,
+                excess_next_2h / 2,
+                f"Excess solar: {excess_next_2h:.1f}kWh available in next 2 hours",
+                "medium",
+            )
+        return None
+
     def _compute_load_shift_signal(
         self,
         data: CoordinatorData,
@@ -321,6 +399,8 @@ class ExcessSolarEngine:
         safe_additional_load: float,
         grid_charge_risk: bool,
         fill_point_minutes: int | None,
+        minutes_to_window: int | None = None,
+        plan_grid_charge: bool = False,
     ) -> tuple[str, float, int, str, str]:
         """Determine the load shift signal based on current state and forecast.
 
@@ -332,6 +412,10 @@ class ExcessSolarEngine:
             grid_charge_risk: Whether the current load, with nothing added, is
                 forecast to need grid charging
             fill_point_minutes: Minutes until battery fills (or None)
+            minutes_to_window: Minutes until the next demand window starts; the
+                recommended duration ends there (or None for no limit)
+            plan_grid_charge: The plan grid-charges before the next demand
+                window, so added load would be bought from the grid
 
         Returns:
             (signal, recommended_kw, duration_minutes, reason, confidence)
@@ -363,43 +447,28 @@ class ExcessSolarEngine:
                 "high",
             )
 
-        # INCREASE_LOAD conditions
-        excess_until_full = excess_by_windows.get("excess_until_battery_full_kwh", 0)
-        excess_next_2h = excess_by_windows.get("excess_next_2h_kwh", 0)
+        if plan_grid_charge:
+            return "MAINTAIN_LOAD", 0.0, 0, PLAN_GRID_CHARGE_REASON, "high"
 
-        if safe_additional_load > 0.5 and not grid_charge_risk:
-            # Determine reason and duration
-            if negative_fit_start is not None and excess_until_full > 2.0:
-                duration = min(
-                    int((negative_fit_start - dt_util.now()).total_seconds() / 60), 120
+        # INCREASE_LOAD: the recommendation is the safe load (already capped at
+        # the live surplus) or the divertible energy spread over the duration,
+        # whichever is smaller, and never over less than an hour (#1278).
+        if safe_additional_load > MIN_INCREASE_KW:
+            increase = self._increase_candidate(
+                excess_by_windows, negative_fit_start, fill_point_minutes
+            )
+            if increase is not None:
+                duration, budget_kwh, reason, confidence = increase
+                if minutes_to_window is not None:
+                    duration = min(duration, minutes_to_window)
+                recommended_kw = floor_kw(
+                    min(safe_additional_load, budget_kwh / max(duration / 60, 1.0))
                 )
-                return (
-                    "INCREASE_LOAD",
-                    safe_additional_load,
-                    max(duration, 30),
-                    f"Excess solar: {excess_until_full:.1f}kWh before negative FIT at {negative_fit_start.strftime('%H:%M')}",
-                    "high" if excess_next_2h > 3 else "medium",
-                )
-
-            if excess_until_full > 1.0:
-                # Calculate duration based on fill point
-                duration = min(fill_point_minutes or 60, 120)
-                return (
-                    "INCREASE_LOAD",
-                    safe_additional_load,
-                    duration,
-                    f"Excess solar: {excess_until_full:.1f}kWh before battery full",
-                    "medium",
-                )
-
-            if excess_next_2h > 2.0:
-                return (
-                    "INCREASE_LOAD",
-                    min(safe_additional_load, excess_next_2h / 2),
-                    60,
-                    f"Excess solar: {excess_next_2h:.1f}kWh available in next 2 hours",
-                    "medium",
-                )
+                if (
+                    duration >= MIN_INCREASE_LEAD_MINUTES
+                    and recommended_kw > MIN_INCREASE_KW
+                ):
+                    return "INCREASE_LOAD", recommended_kw, duration, reason, confidence
 
         # Default: MAINTAIN_LOAD
         return (

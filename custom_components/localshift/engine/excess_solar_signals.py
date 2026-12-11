@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 
@@ -17,6 +17,7 @@ from ..const import (
     DEFAULT_MINIMUM_TARGET_SOC,
 )
 from ..coordinator.data import CoordinatorData
+from .excess_solar import floor_kw, plan_grid_charge_before_window
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,8 +141,26 @@ class ExcessSolarSignalsEngine:
             min_soc_pct=min_soc_pct,
             current_hour=current_hour,
         )
-        data.safe_additional_load_kw = round(safe_additional_load, 1)
-        data.grid_charge_risk = grid_charge_risk
+        # #1278: the simulator only says which test load avoids grid charging.
+        # Anything above the live surplus is drawn from the battery or the grid,
+        # and any load before a planned grid charge is bought from the grid.
+        safe_additional_load = min(safe_additional_load, current_excess_kw)
+        plan_grid_charge, plan_shortfall_charge = plan_grid_charge_before_window(
+            data.optimizer_decisions
+        )
+        if plan_grid_charge:
+            safe_additional_load = 0.0
+        grid_charge_risk = grid_charge_risk or plan_shortfall_charge
+
+        next_window = now_dt.replace(
+            hour=demand_window_start.hour,
+            minute=demand_window_start.minute,
+            second=0,
+            microsecond=0,
+        )
+        if next_window <= now_dt:
+            next_window += timedelta(days=1)
+        minutes_to_window = int((next_window - now_dt).total_seconds() // 60)
 
         signal, recommended_kw, duration, reason, confidence = (
             self._compute_load_shift_signal(
@@ -151,8 +170,17 @@ class ExcessSolarSignalsEngine:
                 safe_additional_load=safe_additional_load,
                 grid_charge_risk=grid_charge_risk,
                 fill_point_minutes=fill_point_minutes,
+                minutes_to_window=minutes_to_window,
+                plan_grid_charge=plan_grid_charge,
             )
         )
+        # An INCREASE_LOAD recommendation is also bounded by the energy left over
+        # its duration, so the safe figure published with it is that bound too.
+        if signal == "INCREASE_LOAD":
+            safe_additional_load = min(safe_additional_load, recommended_kw)
+        safe_additional_load = floor_kw(safe_additional_load)
+        data.safe_additional_load_kw = safe_additional_load
+        data.grid_charge_risk = grid_charge_risk
         data.load_shift_signal = signal
         data.load_shift_recommended_kw = round(recommended_kw, 1)
         data.load_shift_recommended_duration_minutes = duration
