@@ -535,6 +535,24 @@ class TestHoldNudge:
         )
         assert data.active_mode != BatteryMode.SELF_CONSUMPTION
 
+    def test_margin_set_to_zero_releases_a_latched_nudge(self):
+        """The operator turns the margin to 0 mid-nudge: the latch ends and the
+        cycle falls back to main's behaviour, not a solar-only boost."""
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=150.0)
+        _hold_recognised(facade, data, cfg)
+        cfg.solar_topup_slack_min = 10.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=140))
+        assert facade._nudge_holding is True
+
+        cfg.precharge_runway_margin_min = 0.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=141))
+        assert facade._nudge_holding is False
+        assert data.debug_mode_source != "tesla_hold_nudge"
+        assert data.active_mode == BatteryMode.SELF_CONSUMPTION
+        assert data.boost_solar_only is False
+
     def test_out_of_lock_gap_does_not_latch_at_once(self):
         """The in-lock path skipped for 20 minutes: the next in-lock observation
         restarts the clock rather than latching on a stale start."""

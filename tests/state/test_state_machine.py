@@ -957,6 +957,7 @@ class TestModeTransitions:
         mock_battery_controller.set_force_charge.assert_called_once()
         assert state_machine._commanded_mode == BatteryMode.GRID_CHARGING
 
+
     def test_transition_to_boost_charging(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
@@ -977,6 +978,7 @@ class TestModeTransitions:
 
         mock_battery_controller.set_boost_charge.assert_called_once()
         assert state_machine._commanded_mode == BatteryMode.BOOST_CHARGING
+
 
     def test_transition_to_spike_discharge(
         self, state_machine, coordinator_data, mock_battery_controller
@@ -1020,6 +1022,7 @@ class TestModeTransitions:
 
         mock_battery_controller.set_proactive_export.assert_called_once()
         assert state_machine._commanded_mode == BatteryMode.PROACTIVE_EXPORT
+
 
     def test_failed_transition_keeps_previous_mode(
         self, state_machine, coordinator_data, mock_battery_controller
@@ -1226,11 +1229,7 @@ class TestHealthCheckCloudSyncSuppression:
 
     # mode -> (tracked-reserve attribute, reserve, hardware operation mode)
     MODE_STATE = {
-        BatteryMode.SELF_CONSUMPTION: (
-            "_self_consumption_reserve",
-            10,
-            "self_consumption",
-        ),
+        BatteryMode.SELF_CONSUMPTION: ("_self_consumption_reserve", 10, "self_consumption"),
         BatteryMode.DEMAND_BLOCK: ("_self_consumption_reserve", 10, "self_consumption"),
         BatteryMode.HOLD: ("_self_consumption_reserve", 80, "self_consumption"),
         BatteryMode.PROACTIVE_EXPORT: ("_proactive_export_reserve", 45, "autonomous"),
@@ -1281,9 +1280,9 @@ class TestHealthCheckCloudSyncSuppression:
         mock_battery_controller.read_fresh_soc.return_value = float(reserve)
         mock_battery_controller.verify_current_state = AsyncMock(return_value=False)
         mock_battery_controller._get_entity_id.return_value = "switch.grid_charging"
-        mock_battery_controller._read_bool.side_effect = lambda _entity: hardware[
-            "grid_charging"
-        ]
+        mock_battery_controller._read_bool.side_effect = (
+            lambda _entity: hardware["grid_charging"]
+        )
         return service, hardware
 
     @pytest.mark.asyncio
@@ -4043,7 +4042,9 @@ class TestGridChargingUnattendedAlert:
         alerts.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_alert_fires_during_tesla_override(self, arm, state_machine, alerts):
+    async def test_alert_fires_during_tesla_override(
+        self, arm, state_machine, alerts
+    ):
         callback, timers, _ = arm()
         state_machine._tesla_override_detected = True
         self._on(callback)
@@ -4411,30 +4412,31 @@ class TestGridChargingDefenceInManual:
 
 
 class TestSolarOnlyBoostGridOnFlip:
-    """Issue #1282 review round 2: a committed BOOST changing from solar-only to
-    grid-allowed is the safe direction and must not wait out the 5-minute
-    health-check correction cooldown. Main reached grid-on through an immediate
-    SELF_CONSUMPTION -> BOOST transition; the flip inside one BOOST has no mode
-    change, so only the health check can apply it."""
+    """Issue #1282 review rounds 2-3: a committed BOOST that needs grid charging
+    on while the switch reads off is the safe direction and must not wait out
+    the 5-minute health-check correction cooldown. Main reached grid-on through
+    an immediate SELF_CONSUMPTION -> BOOST transition; inside one BOOST there is
+    no mode change, so only the health check can apply it. The rule reads the
+    current state only, so it holds whatever earlier checks saw."""
 
-    def _boost(self, state_machine, coordinator_data, mock_battery_controller):
+    def _boost(self, state_machine, coordinator_data, mock_battery_controller, switch):
+        from homeassistant.util import dt as dt_util
+
         state_machine._commanded_mode = BatteryMode.BOOST_CHARGING
         coordinator_data.active_mode = BatteryMode.BOOST_CHARGING
         mock_battery_controller.verify_current_state = AsyncMock(return_value=False)
-        from homeassistant.util import dt as dt_util
-
+        mock_battery_controller._read_bool = MagicMock(return_value=switch)
         state_machine._last_health_correction = dt_util.now() - timedelta(minutes=1)
 
     @pytest.mark.asyncio
-    async def test_grid_on_flip_skips_the_cooldown(
+    async def test_grid_needed_and_switch_off_skips_the_cooldown(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
-        self._boost(state_machine, coordinator_data, mock_battery_controller)
-        coordinator_data.boost_solar_only = True
-        await state_machine._perform_health_check(coordinator_data)
-        assert mock_battery_controller.set_boost_charge.await_count == 0
-
-        coordinator_data.boost_solar_only = False  # the facade allowed the grid
+        """No earlier health check saw the solar-only flag: the floor flipped
+        within the grace after the nudge's transition, with a correction in
+        the previous 5 minutes. Grid-on still goes through at once."""
+        self._boost(state_machine, coordinator_data, mock_battery_controller, False)
+        coordinator_data.boost_solar_only = False
         await state_machine._perform_health_check(coordinator_data)
         mock_battery_controller.set_boost_charge.assert_awaited_once()
         assert (
@@ -4443,26 +4445,30 @@ class TestSolarOnlyBoostGridOnFlip:
         )
 
     @pytest.mark.asyncio
-    async def test_the_bypass_is_one_shot(
+    async def test_switch_already_on_keeps_the_cooldown(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
-        """Afterwards a grid-on BOOST keeps the cooldown, so a cloud reversion
-        cannot make LocalShift rewrite the switch on every tick."""
-        self._boost(state_machine, coordinator_data, mock_battery_controller)
-        coordinator_data.boost_solar_only = True
-        await state_machine._perform_health_check(coordinator_data)
+        """Another mismatch with grid charging already on is ordinary drift."""
+        self._boost(state_machine, coordinator_data, mock_battery_controller, True)
         coordinator_data.boost_solar_only = False
         await state_machine._perform_health_check(coordinator_data)
-        await state_machine._perform_health_check(coordinator_data)
-        assert mock_battery_controller.set_boost_charge.await_count == 1
+        assert mock_battery_controller.set_boost_charge.await_count == 0
 
     @pytest.mark.asyncio
-    async def test_grid_off_flip_keeps_the_cooldown(
+    async def test_grid_off_keeps_the_cooldown(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
-        self._boost(state_machine, coordinator_data, mock_battery_controller)
-        coordinator_data.boost_solar_only = False
-        await state_machine._perform_health_check(coordinator_data)
+        """Solar-only BOOST with the switch reading on: turning grid off waits."""
+        self._boost(state_machine, coordinator_data, mock_battery_controller, True)
         coordinator_data.boost_solar_only = True
+        await state_machine._perform_health_check(coordinator_data)
+        assert mock_battery_controller.set_boost_charge.await_count == 0
+
+    @pytest.mark.asyncio
+    async def test_unreadable_switch_keeps_the_cooldown(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        self._boost(state_machine, coordinator_data, mock_battery_controller, None)
+        coordinator_data.boost_solar_only = False
         await state_machine._perform_health_check(coordinator_data)
         assert mock_battery_controller.set_boost_charge.await_count == 0

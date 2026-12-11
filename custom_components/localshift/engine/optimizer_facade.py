@@ -1126,6 +1126,12 @@ class OptimizerFacade:
         if gap is None or gap <= 0.0:
             self._end_nudge("the battery has reached target")
             return None
+        margin = getattr(optimizer_config, "precharge_runway_margin_min", 0.0) or 0.0
+        if not isinstance(margin, int | float) or margin <= 0.0:
+            # The operator's off switch: no runway arm behind a solar-only boost,
+            # so fall back to main's behaviour (review of #1286, round 3).
+            self._end_nudge("the runway margin is 0 (hold handling off)")
+            return None
         if self._solar_slack(optimizer_config) is None:
             self._end_nudge("surplus solar can no longer reach target")
             return None
