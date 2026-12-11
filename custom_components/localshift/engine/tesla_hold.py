@@ -26,6 +26,19 @@ HOLD_EXPORT_KW = 1.0
 HOLD_IDLE_KW = 0.3
 """Battery power, in kW either way, that counts as 'about 0'."""
 
+HOLD_BURST_KW = 1.0
+"""A charge burst under this, while still exporting over ``HOLD_EXPORT_KW``,
+does not restart the 15-minute clock if it ends within ``HOLD_BURST_MAX``.
+Larger or longer bursts do: Tesla's behaviour here is not documented, so the
+tolerance is deliberately narrow rather than fitted to guesses."""
+
+HOLD_BURST_MAX = timedelta(minutes=2)
+"""Longest small charge burst the 15-minute clock rides through."""
+
+HOLD_MAX_GAP = timedelta(minutes=5)
+"""A candidate not observed for longer than this restarts: the in-lock path
+that feeds the detector may skip, and a stale start must not latch at once."""
+
 HOLD_PLATEAU_BAND_PCT = 3.0
 """Once recognised, the hold survives Tesla's brief charge bursts (seen live:
 a few minutes at ~4 kW, a point of SOC, then idle again) until SOC rises this
@@ -39,6 +52,8 @@ class TeslaHoldDetector:
     candidate_since: datetime | None = None
     held_since: datetime | None = None
     plateau_soc: float | None = None
+    last_seen: datetime | None = None
+    burst_since: datetime | None = None
 
     @property
     def held(self) -> bool:
@@ -48,6 +63,8 @@ class TeslaHoldDetector:
         self.candidate_since = None
         self.held_since = None
         self.plateau_soc = None
+        self.last_seen = None
+        self.burst_since = None
 
     def update(
         self,
@@ -60,9 +77,14 @@ class TeslaHoldDetector:
         """Feed one observation; return True while the hold is recognised."""
         if soc is None or target is None or battery_kw is None or grid_kw is None:
             return self.held
+        stale = self.last_seen is not None and now - self.last_seen > HOLD_MAX_GAP
         if soc >= target:
             self.reset()
             return False
+        self.last_seen = now
+        if stale and not self.held:
+            self.candidate_since = None
+            self.burst_since = None
 
         signature = abs(battery_kw) <= HOLD_IDLE_KW and -grid_kw > HOLD_EXPORT_KW
 
@@ -75,8 +97,12 @@ class TeslaHoldDetector:
             return True
 
         if not signature:
+            if self._small_burst(now, battery_kw, grid_kw):
+                return False
             self.candidate_since = None
+            self.burst_since = None
             return False
+        self.burst_since = None
         if self.candidate_since is None:
             self.candidate_since = now
             return False
@@ -85,3 +111,13 @@ class TeslaHoldDetector:
             self.plateau_soc = soc
             return True
         return False
+
+    def _small_burst(self, now: datetime, battery_kw: float, grid_kw: float) -> bool:
+        """True while a short, small charge burst interrupts a candidate."""
+        if self.candidate_since is None:
+            return False
+        if not (-HOLD_BURST_KW < battery_kw < 0.0 and -grid_kw > HOLD_EXPORT_KW):
+            return False
+        if self.burst_since is None:
+            self.burst_since = now
+        return now - self.burst_since < HOLD_BURST_MAX

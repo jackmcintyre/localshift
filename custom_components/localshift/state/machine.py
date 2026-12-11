@@ -817,6 +817,15 @@ class StateMachine:
         if data.force_discharge_active:
             return BatteryMode.SPIKE_DISCHARGE
         if data.boost_charge_active:
+            # Issue #1282: a solar-only boost looks the same apart from the grid
+            # switch. Take the flag from it, so the health check does not turn the
+            # grid on before the next commit. Unreadable means grid, as before.
+            switch = self._battery_controller._read_bool(  # noqa: SLF001
+                self._battery_controller._get_entity_id(  # noqa: SLF001
+                    "teslemetry_allow_charging_from_grid"
+                )
+            )
+            data.boost_solar_only = switch is False
             return BatteryMode.BOOST_CHARGING
         if data.force_charge_active:
             return BatteryMode.GRID_CHARGING

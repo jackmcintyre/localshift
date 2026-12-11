@@ -172,6 +172,7 @@ def replay(  # noqa: C901 - one closed loop, kept linear on purpose
     margin,
     plan_charge_from,
     forecast_accuracy=1.0,
+    ignore_nudge=False,
 ) -> dict[str, Any]:
     day_start = datetime.fromisoformat(f"{day}T08:00:00").replace(tzinfo=TZ)
     dw_min = 7 * 60  # 15:00
@@ -219,6 +220,7 @@ def replay(  # noqa: C901 - one closed loop, kept linear on purpose
         "reached_target_at": None,
         "hold_recognised_at": None,
         "nudge_at": None,
+        "grid_on_at": None,
     }
     prev_mode = data.active_mode
     for i in range(dw_min):
@@ -293,6 +295,8 @@ def replay(  # noqa: C901 - one closed loop, kept linear on purpose
             charge_kw = cfg.boost_charge_rate_kw
         elif mode == BatteryMode.GRID_CHARGING:
             charge_kw = cfg.charge_rate_kw
+        elif mode == BatteryMode.BOOST_CHARGING and ignore_nudge and hold_on:
+            charge_kw = 0.0  # Tesla keeps holding through the solar-only boost
         elif mode == BatteryMode.BOOST_CHARGING:
             charge_kw = min(max(surplus, 0.0), cfg.boost_charge_rate_kw)
         elif hold_on:
@@ -324,6 +328,8 @@ def replay(  # noqa: C901 - one closed loop, kept linear on purpose
             mode == BatteryMode.BOOST_CHARGING and data.boost_solar_only
         ):
             out["grid_charge_minutes"] += 1
+            if out["grid_on_at"] is None:
+                out["grid_on_at"] = now.strftime("%H:%M")
         if soc >= target and out["reached_target_at"] is None:
             out["reached_target_at"] = now.strftime("%H:%M")
     out["soc_at_dw"] = round(soc, 1)
@@ -353,6 +359,11 @@ def main(argv: list[str] | None = None) -> int:
         default=1.0,
         help="solar_forecast_accuracy the planner trusts (actual solar is unchanged)",
     )
+    ap.add_argument(
+        "--ignore-nudge",
+        action="store_true",
+        help="Tesla keeps holding through a solar-only boost (SOC stays flat)",
+    )
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     days = args.days or ["2026-12-08", "2026-12-09", "2026-12-10"]
@@ -372,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.margin,
                 args.plan_charge_from,
                 args.forecast_accuracy,
+                args.ignore_nudge,
             )
             for arm in ("before", "after")
         }
@@ -385,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"  {arm:6} import while charging {r['import_kwh_while_charging']:.3f} kWh"
                 f" | grid-charge min {r['grid_charge_minutes']:3d}"
                 f" | hold seen {r['hold_recognised_at']} nudge {r['nudge_at']}"
+                f" | grid on {r['grid_on_at']}"
                 f" | target at {r['reached_target_at']} | SOC@15:00 {r['soc_at_dw']}"
             )
             for e in r["events"]:

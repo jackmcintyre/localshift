@@ -29,10 +29,46 @@ class TestTeslaHoldDetector:
 
     def test_broken_signature_restarts_the_clock(self):
         det = TeslaHoldDetector()
-        self._feed(det, 0)
-        self._feed(det, 10)
+        for m in (0, 5, 10):
+            self._feed(det, m)
         self._feed(det, 12, grid=0.5)  # importing: the candidate resets
+        assert [self._feed(det, m) for m in (15, 20, 25)] == [False, False, False]
+        assert self._feed(det, 30) is True
+
+    def test_a_short_small_charge_burst_keeps_the_clock(self):
+        """Under 1 kW for under 2 minutes, still exporting: still a candidate."""
+        det = TeslaHoldDetector()
+        for m in (0, 5, 10):
+            self._feed(det, m)
+        self._feed(det, 11, batt=-0.8, grid=-3.7)
+        self._feed(det, 12, batt=-0.8, grid=-3.7)
+        assert self._feed(det, 15) is True
+
+    def test_a_burst_of_one_kw_or_more_restarts_the_clock(self):
+        det = TeslaHoldDetector()
+        for m in (0, 5, 10):
+            self._feed(det, m)
+        self._feed(det, 11, batt=-1.2, grid=-3.3)
+        assert [self._feed(det, m) for m in (12, 15, 20, 25)] == [False] * 4
+        assert self._feed(det, 27) is True
+
+    def test_a_burst_of_two_minutes_or_more_restarts_the_clock(self):
+        det = TeslaHoldDetector()
+        for m in (0, 5, 10):
+            self._feed(det, m)
+        for m in (11, 12, 13):
+            self._feed(det, m, batt=-0.8, grid=-3.7)
+        assert [self._feed(det, m) for m in (14, 15, 20, 25)] == [False] * 4
+        assert self._feed(det, 29) is True
+
+    def test_a_gap_in_observations_restarts_the_clock(self):
+        """A candidate seen 20 minutes ago (the in-lock path skipped since) must
+        not latch on the next observation."""
+        det = TeslaHoldDetector()
+        self._feed(det, 0)
         assert self._feed(det, 20) is False
+        assert det.candidate_since == T0 + timedelta(minutes=20)
+        assert [self._feed(det, m) for m in (25, 30)] == [False, False]
         assert self._feed(det, 35) is True
 
     def test_survives_teslas_brief_charge_bursts(self):

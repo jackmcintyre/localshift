@@ -300,3 +300,38 @@ async def test_self_consumption_recipe_already_turned_grid_charging_off(
     assert await _controller(powerwall).set_self_consumption(coordinator_data) is True
 
     assert powerwall.writes[0] == ("switch", GRID_CHARGING, "off")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("mock_battery_sleep")
+@pytest.mark.parametrize("start_mode", ["self_consumption", "autonomous"])
+async def test_solar_only_boost_writes_mode_with_the_reserve(
+    coordinator_data, start_mode
+):
+    """Issue #1282: a reserve-only change through HA was seen not to land on
+    4 Dec, while mode-and-reserve changes did. The solar-only
+    nudge must never be a reserve-only write: the recipe sends the operation
+    mode in the same transition even when the Powerwall is already autonomous.
+    """
+    powerwall = FakePowerwall(**{
+        ENTITY_IDS["teslemetry_soc"]: "78",
+        OPERATION_MODE: start_mode,
+        BACKUP_RESERVE: "20",
+        EXPORT_MODE: TESLEMETRY_EXPORT_BATTERY_OK,
+        GRID_CHARGING: "on",
+    })
+
+    controller = _controller(powerwall)
+    with patch.object(
+        controller._validator, "validate_transition", AsyncMock(return_value=True)
+    ) as validate:
+        assert await controller.set_boost_charge(
+            _data(coordinator_data), grid_charging=False
+        )
+
+    reserve_at = powerwall.index_of(BACKUP_RESERVE, 100)
+    mode_at = powerwall.index_of(OPERATION_MODE, "autonomous")
+    assert powerwall.index_of(GRID_CHARGING, "off") < reserve_at < mode_at
+    # The read-back is checked for the reserve too, so a write that does not
+    # land fails the transition and the health check retries it.
+    assert validate.await_args.kwargs["expected_backup_reserve"] == 100
