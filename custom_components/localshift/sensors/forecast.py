@@ -97,8 +97,11 @@ class DecisionLogSensor(LocalShiftSensorBase):
     _attr_icon = "mdi:history"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     # Issue #1283: the rolling list of the last 10 decisions is rewritten every
-    # tick and nothing reads it from history. The latest decision's scalars
-    # stay recorded.
+    # tick and nothing reads it from history. The latest decision's reason,
+    # soc, prices and timestamp stay recorded here. Its other fields survive
+    # elsewhere: the threshold in the effective cheap price sensor
+    # (sensors/pricing.py), the modes in the reason text and in
+    # select.localshift_battery_mode.
     _unrecorded_attributes = frozenset({"history"})
 
     def _update_from_coordinator(self) -> None:
