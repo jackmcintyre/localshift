@@ -49,9 +49,11 @@ and refuses (exit 1) inside the demand window, when a grid-charge slot starts
 or is running within the next 30 minutes, or when the pre-charge backstop is
 active or within 30 minutes of firing. A restart cuts off a charge in flight.
 It also refuses when it cannot read what it judges: the plan or summary
-sensor missing, unavailable or unknown, the plan without a decisions
-attribute, the summary without config_options, or no runway slack while the
-battery is below target. An unreadable gate must refuse.
+sensor missing or not in a healthy state (computed / success), the plan
+without a decisions list, the summary without config_options, a demand
+window or a boolean backstop flag, or no runway slack while the battery is
+below target. A slot without an action raises (exit 2). An unreadable gate
+must refuse.
 
 Usage
 -----
@@ -632,27 +634,45 @@ def _hhmm(value, default: str) -> str:
     return str(value)[:5] if value else default
 
 
-UNREADABLE_STATES = ("unavailable", "unknown")
+# The only states that mean a fresh, valid plan (sensors/optimizer.py): the plan
+# sensor publishes computed/error/disabled and the summary sensor
+# success/failed/disabled. Anything else, a rename included, refuses.
+PLAN_OK_STATES = ("computed",)
+SUMMARY_OK_STATES = ("success",)
 
 
 def _unreadable(ents: dict[str, dict]) -> list[str]:
     """What the pre-flight cannot read; an unreadable gate must refuse.
 
-    A missing entity, an unavailable/unknown state, a plan without a
-    ``decisions`` attribute (an empty list is a valid plan) or a summary
-    without ``config_options`` all mean the checks below would pass blind.
+    A missing entity, a state that is not one of the healthy ones, a plan whose
+    ``decisions`` is not a list (an empty list is a valid plan), a summary
+    without ``config_options``, the demand window or a boolean backstop flag
+    all mean the checks below would pass blind.
     """
     problems = []
-    for label, eid in (("plan", PLAN), ("summary", SUMMARY)):
+    for label, eid, ok_states in (
+        ("plan", PLAN, PLAN_OK_STATES),
+        ("summary", SUMMARY, SUMMARY_OK_STATES),
+    ):
         state = _state(ents, eid)
         if state is None:
             problems.append(f"{label} entity {eid} is missing")
-        elif state in UNREADABLE_STATES:
-            problems.append(f"{label} entity {eid} is {state}")
-    if "decisions" not in _attrs(ents, PLAN):
-        problems.append("plan has no decisions attribute")
-    if not isinstance(_attrs(ents, SUMMARY).get("config_options"), dict):
+        elif state not in ok_states:
+            problems.append(
+                f"{label} entity {eid} is {state!r}, not {'/'.join(ok_states)}"
+            )
+    if not isinstance(_attrs(ents, PLAN).get("decisions"), list):
+        problems.append("plan has no decisions list")
+    summary = _attrs(ents, SUMMARY)
+    opts = summary.get("config_options")
+    if not isinstance(opts, dict):
         problems.append("summary has no config_options attribute")
+    else:
+        for key in ("demand_window_start", "demand_window_end"):
+            if not opts.get(key):
+                problems.append(f"config_options has no {key}")
+    if not isinstance(summary.get("precharge_backstop_active"), bool):
+        problems.append("summary has no boolean precharge_backstop_active")
     return problems
 
 
@@ -673,10 +693,11 @@ def preflight(ents: dict[str, dict], now: datetime) -> list[Check]:
 
     horizon = now + timedelta(minutes=RESTART_CLEAR_MIN)
     charging = []
+    # Indexing, not .get: a renamed slot field must raise (exit 2), not skip.
     for slot in _attrs(ents, PLAN).get("decisions") or []:
         begins = datetime.fromisoformat(slot["timestamp_iso"])
         ends = begins + timedelta(minutes=slot.get("slot_interval_minutes") or 5)
-        if "charge" in slot.get("action", "") and ends > now and begins < horizon:
+        if "charge" in slot["action"] and ends > now and begins < horizon:
             charging.append(begins.strftime("%H:%M"))
 
     slack = _as_float(summary.get("precharge_runway_slack_min"))
