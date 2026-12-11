@@ -40,6 +40,7 @@ class SocSimulator:
         additional_load_kw: float,
         min_soc_pct: float = 0.0,
         current_hour: int | None = None,
+        require_target: bool = False,
     ) -> bool:
         """Simulate forecast with additional load to check for grid charging.
 
@@ -57,9 +58,14 @@ class SocSimulator:
             additional_load_kw: Additional load to simulate
             min_soc_pct: Minimum SOC floor
             current_hour: Current hour for load estimation
+            require_target: Count any miss of the target at window entry as a
+                failure, whatever the price. Without it a miss only counts when
+                a cheap slot exists to grid charge in, so on a dear afternoon
+                any added load passed (#1278)
 
         Returns:
-            True if grid charging would be needed, False otherwise
+            True if grid charging would be needed (or, with ``require_target``,
+            the target would be missed), False otherwise
 
         """
         soc = current_soc
@@ -111,6 +117,8 @@ class SocSimulator:
 
         # Check if we'd need grid charging to reach target
         if soc < target_pct:
+            if require_target:
+                return True
             # Would need grid charging - check if there are cheap slots available
             for offset in range(slots_to_simulate):
                 slot_start = base_slot + timedelta(minutes=15 * offset)
