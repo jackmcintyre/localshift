@@ -189,6 +189,40 @@ class TestSolarOnlyBoost:
         assert data.active_mode == BatteryMode.GRID_CHARGING
         assert data.boost_solar_only is False
 
+    def test_margin_zero_keeps_main_behaviour_for_a_planned_top_up(self):
+        """Review round 2 repro. At margin 0 there is no grid floor, so a wrong
+        "solar reaches" forecast must not turn a planned top-up solar-only:
+        SOC stays flat at 78 for 55 minutes and main keeps the grid on."""
+        facade = OptimizerFacade()
+        data = _data(soc=78.0, battery_power_kw=-2.0, mode_decision_allowed=True)
+        cfg = _config(solar_topup_slack_min=60.0, precharge_runway_margin_min=0.0)
+        for minute in range(0, 56, 5):
+            _assign(
+                facade,
+                data,
+                cfg,
+                plan_mode=BatteryMode.GRID_CHARGING,
+                now=T0 + timedelta(minutes=minute),
+            )
+            assert data.active_mode == BatteryMode.GRID_CHARGING, minute
+            assert data.boost_solar_only is False, minute
+
+    @pytest.mark.parametrize(("margin", "solar_only"), [(0.0, False), (15.0, True)])
+    def test_precharge_backstop_solar_only_needs_a_margin(self, margin, solar_only):
+        """#901 fires above the floor: solar-only only while the margin (and so
+        the runway arm behind it) is on."""
+        facade = OptimizerFacade()
+        data = _data(soc=60.0, battery_power_kw=-2.0)
+        cfg = _config(solar_topup_slack_min=60.0, precharge_runway_margin_min=margin)
+        with patch.object(
+            facade,
+            "_precharge_backstop_mode",
+            return_value=BatteryMode.BOOST_CHARGING,
+        ):
+            _assign(facade, data, cfg)
+        assert data.debug_mode_source == "precharge_backstop"
+        assert data.boost_solar_only is solar_only
+
     def test_any_other_commit_clears_the_flag(self):
         data = _data(
             soc=85.0,

@@ -928,7 +928,7 @@ class OptimizerFacade:
                 True,
                 mode_source=backstop_source,
                 solar_only=not grid_floor
-                and self._solar_reach_settled(optimizer_config),
+                and self._solar_only_permitted(optimizer_config),
             )
             return True, False
         if nudge_mode is not None:
@@ -972,6 +972,19 @@ class OptimizerFacade:
             return True
         return dt_util.now() - self._solar_short_at >= SOLAR_ONLY_SETTLE
 
+    def _solar_only_permitted(self, optimizer_config: Any) -> bool:
+        """Whether a grid-off charge may replace a grid-allowed one this cycle.
+
+        Needs a settled solar forecast and a runway margin above 0. The margin
+        keeps the runway arm armed as the grid floor; at 0 (the operator's off
+        switch) there is no floor to catch a wrong forecast, so every path behaves
+        exactly as before #1282 (review of #1286, round 2).
+        """
+        margin = getattr(optimizer_config, "precharge_runway_margin_min", 0.0) or 0.0
+        if not isinstance(margin, int | float) or margin <= 0.0:
+            return False
+        return self._solar_reach_settled(optimizer_config)
+
     def _is_top_up(
         self, data: CoordinatorData, optimizer_config: Any, current_slot_idx: int
     ) -> bool:
@@ -1005,7 +1018,7 @@ class OptimizerFacade:
             return new_mode, False
         if self._runway_slack_below_margin(optimizer_config) is not None:
             return new_mode, False
-        if not self._solar_reach_settled(optimizer_config):
+        if not self._solar_only_permitted(optimizer_config):
             return new_mode, False
         if not self._is_top_up(data, optimizer_config, current_slot_idx):
             return new_mode, False

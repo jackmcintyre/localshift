@@ -271,6 +271,9 @@ class StateMachine:
         self._MIN_CORRECTION_INTERVAL = timedelta(
             minutes=STATE_MACHINE_MIN_CORRECTION_INTERVAL_MINUTES
         )
+        # Issue #1282: the solar-only flag the last health check saw, to catch a
+        # committed BOOST turning grid charging back on (see _boost_grid_on_flip).
+        self._last_boost_solar_only: bool | None = None
         # Flag to skip debounce on first transition after startup grace
         self._skip_next_debounce: bool = False
         # Track last successful transition for health check intelligence
@@ -2587,6 +2590,24 @@ class StateMachine:
         self._last_reserve_step = dt_util.now()
         return True
 
+    def _boost_grid_on_flip(self, data: CoordinatorData) -> bool:
+        """True once, on the check that first sees a committed BOOST change from
+        solar-only to grid-allowed (issue #1282).
+
+        Within one BOOST there is no mode change, so only the health check applies
+        the flip, and its correction cooldown would hold grid-on back up to five
+        minutes. One-shot on purpose: afterwards the ordinary cooldown applies, so
+        a Tesla cloud reversion cannot make LocalShift rewrite the switch every
+        tick. Turning the grid off keeps the cooldown.
+        """
+        solar_only = bool(getattr(data, "boost_solar_only", False))
+        previous, self._last_boost_solar_only = self._last_boost_solar_only, solar_only
+        return (
+            self._commanded_mode == BatteryMode.BOOST_CHARGING
+            and previous is True
+            and not solar_only
+        )
+
     async def _perform_health_check(self, data: CoordinatorData) -> None:
         """Verify hardware state matches commanded mode.
 
@@ -2647,10 +2668,14 @@ class StateMachine:
             expected_grid_charging_allowed=expected_grid_charging,
         )
 
+        grid_on_flip = self._boost_grid_on_flip(data)
         if not is_valid:
-            # Check if we're in cooldown period
+            # Check if we're in cooldown period. A BOOST that just turned grid
+            # charging back on is exempt (issue #1282): that is the safe direction,
+            # and main reached the same grid-on through an immediate transition.
             if (
-                self._last_health_correction is not None
+                not grid_on_flip
+                and self._last_health_correction is not None
                 and now - self._last_health_correction < self._MIN_CORRECTION_INTERVAL
             ):
                 remaining = (
