@@ -96,6 +96,13 @@ class DecisionLogSensor(LocalShiftSensorBase):
     _attr_name = "Decision Log"
     _attr_icon = "mdi:history"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # Issue #1283: the rolling list of the last 10 decisions is rewritten every
+    # tick and nothing reads it from history. The latest decision's reason,
+    # soc, prices and timestamp stay recorded here. Its other fields survive
+    # elsewhere: the threshold in the effective cheap price sensor
+    # (sensors/pricing.py), the modes in the reason text and in
+    # select.localshift_battery_mode.
+    _unrecorded_attributes = frozenset({"history"})
 
     def _update_from_coordinator(self) -> None:
         log = self.coordinator.data.decision_log
@@ -123,6 +130,9 @@ class ForecastHistorySensor(LocalShiftSensorBase):
     _attr_name = "Forecast History"
     _attr_icon = "mdi:chart-line-variant"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # Issue #1283: the whole forecast history list is bookkeeping, kept in its
+    # own store; the count (state) stays recorded.
+    _unrecorded_attributes = frozenset({"history"})
 
     def _update_from_coordinator(self) -> None:
         self._attr_native_value = len(self.coordinator.data.forecast_history)
@@ -264,6 +274,40 @@ class ForecastDiagnosticsSensor(LocalShiftSensorBase):
     _attr_name = "Forecast Diagnostics"
     _attr_icon = "mdi:bug-outline"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # Issue #1283: these are profile tables, per-tick readings and debug values.
+    # Any change to any attribute makes the recorder write a whole new
+    # attribute row, so recording them stored ~5 KB every tick. Nothing reads
+    # them from history; live values are unchanged. The small, slow-moving
+    # status attributes (sources, profile type, flags, entity ids, last error)
+    # stay recorded.
+    _unrecorded_attributes = frozenset({
+        # Profile tables and collections
+        "forecast_consumption_source_counts",
+        "load_forecast_profile_rungs",
+        "consumption_hourly_sample_counts",
+        "consumption_hourly_profile_kw",
+        "weekday_sample_counts",
+        "weekend_sample_counts",
+        "weekday_hourly_profile_kw",
+        "weekend_hourly_profile_kw",
+        "weather_temperature_forecast",
+        "load_forecast_slots_sample",
+        # Per-tick readings and debug values
+        "recent_load_1hr_kw",
+        "recent_load_1hr_samples",
+        "current_load_kw",
+        "debug_forecast_slot_time",
+        "debug_first_forecast_slot_time",
+        "debug_time_gap_seconds",
+        "weather_temperature_current",
+        # Weather-learning bookkeeping that moves with each new sample
+        "weather_usable_hours",
+        "weather_hours_with_data",
+        "weather_avg_cooling_slope",
+        "weather_avg_heating_slope",
+        "weather_avg_r_squared",
+        "weather_sample_count",
+    })
 
     def _update_from_coordinator(self) -> None:
         self._attr_native_value = self.coordinator.data.consumption_source

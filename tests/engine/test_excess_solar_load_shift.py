@@ -92,7 +92,9 @@ def _signal(
     data: CoordinatorData,
     safe_additional_load: float,
     grid_charge_risk: bool,
-    excess_until_full: float = 5.0,
+    # Large enough that the #1278 energy-over-duration cap (here 90 minutes)
+    # never binds: these tests are about the simulator's headroom.
+    excess_until_full: float = 10.0,
     excess_next_2h: float = 6.0,
     target: float = 95,
 ) -> tuple[str, float, int, str, str]:
@@ -367,9 +369,10 @@ class TestWiredSignalPath:
 
         assert simulator.loads == [0.0, *TEST_LOADS]
         assert data.grid_charge_risk is False
-        assert data.safe_additional_load_kw == 5.0
+        # 5 kW passes the simulation, but the live surplus is 5 - 1 = 4 kW (#1278).
+        assert data.safe_additional_load_kw == 4.0
         assert data.load_shift_signal == "INCREASE_LOAD"
-        assert data.load_shift_recommended_kw == 5.0
+        assert data.load_shift_recommended_kw == 4.0
         assert data.can_add_load_now is True
         assert data.excess_solar_available is True
 
@@ -425,7 +428,7 @@ class TestWiredSignalPath:
         assert data.excess_until_negative_fit_kwh > 2.0
         assert data.grid_charge_risk is False
         assert data.load_shift_signal == "INCREASE_LOAD"
-        assert data.load_shift_recommended_kw == 5.0
+        assert data.load_shift_recommended_kw == 4.0  # live surplus (#1278)
         assert "before negative FIT at 13:" in data.load_shift_reason
         assert 30 <= data.load_shift_recommended_duration_minutes <= 120
         assert data.load_shift_confidence == "high"
