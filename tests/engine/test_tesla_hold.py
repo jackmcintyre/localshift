@@ -97,3 +97,23 @@ class TestTeslaHoldDetector:
         for m in (0, 5, 10, 15):
             self._feed(det, m)
         assert det.update(T0, 78.0, 100.0, None, -4.5) is True
+
+    def test_signature_gone_for_a_while_clears_it(self):
+        """Review nit: with SOC still on the plateau but no idle-while-exporting
+        signature (the export stopped), the hold ends after a bounded time."""
+        det = TeslaHoldDetector()
+        for m in (0, 5, 10, 15):
+            self._feed(det, m)
+        assert self._feed(det, 20, batt=0.0, grid=0.0) is True  # lost, not yet 10 min
+        assert self._feed(det, 25, batt=0.0, grid=0.0) is True
+        assert self._feed(det, 30, batt=0.0, grid=0.0) is False
+        assert det.held is False
+
+    def test_signature_returning_restarts_the_lost_clock(self):
+        det = TeslaHoldDetector()
+        for m in (0, 5, 10, 15):
+            self._feed(det, m)
+        assert self._feed(det, 20, batt=0.0, grid=0.0) is True
+        assert self._feed(det, 25) is True  # signature back
+        assert self._feed(det, 30, batt=0.0, grid=0.0) is True
+        assert self._feed(det, 35, batt=0.0, grid=0.0) is True

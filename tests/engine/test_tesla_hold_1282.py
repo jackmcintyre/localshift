@@ -5,13 +5,14 @@ about 78% from mid-morning to early afternoon and exports the surplus. The
 backstops read that as a shortfall and forced a grid-allowed boost, which
 imported while solar was exporting either side of it.
 
-Three behaviours, one class each:
+Behaviours:
 
 * ``test_solar_topup.py`` - the runway question asked of surplus solar alone.
-* ``TestSolarOnlyBoost`` - a boost or top-up toward target leaves the grid off
-  when surplus covers it, and keeps today's grid-allowed boost when it does not.
+* ``TestBackstopsUnchanged`` - the backstops and planned top-ups behave as on
+  main, grid allowed.
 * ``test_tesla_hold.py`` / ``TestHoldNudge`` - the hold is recognised, waited
-  out, and released by a solar-only nudge as late as is safe, not at detection.
+  out, and released by a solar-only nudge as late as is safe, not at detection;
+  the nudge is gated like main's backstops (spike, ceiling, negative price).
 """
 
 from __future__ import annotations
@@ -142,7 +143,7 @@ def _hold_recognised(facade, data, config):
 # ---------------------------------------------------------------------------
 
 
-class TestSolarOnlyBoost:
+class TestBackstopsUnchanged:
     def test_runway_arm_always_allows_grid(self):
         """The grid runway arm is the floor: even with surplus forecast to cover
         the gap, once grid slack is under the margin the grid is allowed. Its
@@ -163,12 +164,24 @@ class TestSolarOnlyBoost:
         assert data.debug_mode_source == "runway_backstop"
         assert data.boost_solar_only is False
 
-    def test_planned_top_up_in_urgency_window_becomes_solar_only(self):
+    def test_planned_top_up_in_urgency_window_keeps_the_grid(self):
+        """No solar-only conversion of planned top-ups: main's behaviour."""
         data = _data(soc=85.0, battery_power_kw=-2.0, mode_decision_allowed=True)
         cfg = _config(solar_topup_slack_min=30.0, precharge_runway_slack_min=60.0)
         _assign(OptimizerFacade(), data, cfg, plan_mode=BatteryMode.GRID_CHARGING)
-        assert data.active_mode == BatteryMode.BOOST_CHARGING
-        assert data.boost_solar_only is True
+        assert data.active_mode == BatteryMode.GRID_CHARGING
+        assert data.boost_solar_only is False
+
+    def test_precharge_backstop_is_never_solar_only(self):
+        facade = OptimizerFacade()
+        data = _data(soc=60.0, battery_power_kw=-2.0)
+        cfg = _config(solar_topup_slack_min=60.0)
+        with patch.object(
+            facade, "_precharge_backstop_mode", return_value=BatteryMode.BOOST_CHARGING
+        ):
+            _assign(facade, data, cfg)
+        assert data.debug_mode_source == "precharge_backstop"
+        assert data.boost_solar_only is False
 
     def test_planned_charge_before_urgency_window_is_left_alone(self):
         """An overnight or cheap-price charge is the planner's cost call."""
@@ -178,13 +191,6 @@ class TestSolarOnlyBoost:
             precharge_runway_slack_min=600.0,
             urgency_window_start_idx=5,
         )
-        _assign(OptimizerFacade(), data, cfg, plan_mode=BatteryMode.GRID_CHARGING)
-        assert data.active_mode == BatteryMode.GRID_CHARGING
-        assert data.boost_solar_only is False
-
-    def test_planned_top_up_without_surplus_keeps_grid(self):
-        data = _data(soc=85.0, battery_power_kw=-2.0, mode_decision_allowed=True)
-        cfg = _config(solar_topup_slack_min=None, precharge_runway_slack_min=60.0)
         _assign(OptimizerFacade(), data, cfg, plan_mode=BatteryMode.GRID_CHARGING)
         assert data.active_mode == BatteryMode.GRID_CHARGING
         assert data.boost_solar_only is False
@@ -206,34 +212,6 @@ class TestSolarOnlyBoost:
             )
             assert data.active_mode == BatteryMode.GRID_CHARGING, minute
             assert data.boost_solar_only is False, minute
-
-    @pytest.mark.parametrize(("margin", "solar_only"), [(0.0, False), (15.0, True)])
-    def test_precharge_backstop_solar_only_needs_a_margin(self, margin, solar_only):
-        """#901 fires above the floor: solar-only only while the margin (and so
-        the runway arm behind it) is on."""
-        facade = OptimizerFacade()
-        data = _data(soc=60.0, battery_power_kw=-2.0)
-        cfg = _config(solar_topup_slack_min=60.0, precharge_runway_margin_min=margin)
-        with patch.object(
-            facade,
-            "_precharge_backstop_mode",
-            return_value=BatteryMode.BOOST_CHARGING,
-        ):
-            _assign(facade, data, cfg)
-        assert data.debug_mode_source == "precharge_backstop"
-        assert data.boost_solar_only is solar_only
-
-    def test_any_other_commit_clears_the_flag(self):
-        data = _data(
-            soc=85.0,
-            battery_power_kw=-2.0,
-            mode_decision_allowed=True,
-            boost_solar_only=True,
-        )
-        cfg = _config(precharge_runway_slack_min=600.0)
-        _assign(OptimizerFacade(), data, cfg, plan_mode=BatteryMode.SELF_CONSUMPTION)
-        assert data.active_mode == BatteryMode.SELF_CONSUMPTION
-        assert data.boost_solar_only is False
 
 
 # ---------------------------------------------------------------------------
@@ -477,9 +455,32 @@ class TestHoldNudge:
         assert data.active_mode == BatteryMode.GRID_CHARGING
         assert data.boost_solar_only is False
 
-    def test_solar_only_does_not_return_until_the_forecast_settles(self):
-        """Forecast hovering at 'reaches target': once it reads short, grid wins
-        at once, and solar-only returns only after 10 steady minutes."""
+    def test_pre_window_spike_wins_over_a_latched_nudge(self):
+        """Major 2 of the second review: the nudge must not force BOOST where main's
+        backstops could not. Price above the pre-charge ceiling (a spike): the plan's
+        PROACTIVE_EXPORT commits over the latched nudge."""
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=150.0)
+        _hold_recognised(facade, data, cfg)
+        cfg.solar_topup_slack_min = 10.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=140))
+        assert data.debug_mode_source == "tesla_hold_nudge"
+
+        data.general_price = 4.0  # spike, well over max_precharge_price 0.50
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            cfg,
+            plan_mode=BatteryMode.PROACTIVE_EXPORT,
+            now=T0 + timedelta(minutes=145),
+        )
+        assert data.active_mode == BatteryMode.PROACTIVE_EXPORT
+        assert data.boost_solar_only is False
+        assert data.debug_mode_source == "precharge_backstop_release"
+
+    def test_negative_price_planned_charge_wins_over_a_latched_nudge(self):
         facade = OptimizerFacade()
         data = _data()
         cfg = _config(solar_topup_slack_min=150.0)
@@ -488,33 +489,46 @@ class TestHoldNudge:
         _assign(facade, data, cfg, now=T0 + timedelta(minutes=140))
         assert data.boost_solar_only is True
 
-        cfg.solar_topup_slack_min = None
-        _assign(facade, data, cfg, now=T0 + timedelta(minutes=141))
-        assert facade._nudge_holding is False
-
-        cfg.solar_topup_slack_min = 10.0
-        for minute in (142, 145, 150):
-            _assign(facade, data, cfg, now=T0 + timedelta(minutes=minute))
-            assert data.debug_mode_source != "tesla_hold_nudge", minute
-        _assign(facade, data, cfg, now=T0 + timedelta(minutes=151))
-        assert data.debug_mode_source == "tesla_hold_nudge"
-        assert data.boost_solar_only is True
-
-    def test_planned_top_up_waits_for_a_settled_forecast(self):
-        facade = OptimizerFacade()
-        data = _data(soc=85.0, battery_power_kw=-2.0, mode_decision_allowed=True)
-        cfg = _config(solar_topup_slack_min=None, precharge_runway_slack_min=60.0)
-        _assign(facade, data, cfg, plan_mode=BatteryMode.GRID_CHARGING)
-        cfg.solar_topup_slack_min = 30.0
+        data.general_price = -0.05
+        data.mode_decision_allowed = True
         _assign(
             facade,
             data,
             cfg,
             plan_mode=BatteryMode.GRID_CHARGING,
-            now=T0 + timedelta(minutes=5),
+            now=T0 + timedelta(minutes=145),
         )
         assert data.active_mode == BatteryMode.GRID_CHARGING
         assert data.boost_solar_only is False
+
+    def test_prices_unavailable_does_not_start_a_nudge(self):
+        facade = OptimizerFacade()
+        data = _data(prices_available=False)
+        cfg = _config(solar_topup_slack_min=10.0)
+        _hold_recognised(facade, data, cfg)
+        assert facade._nudge_holding is False
+        assert data.active_mode == BatteryMode.SELF_CONSUMPTION
+
+    def test_waiting_does_not_pin_a_forced_boost(self):
+        """Review nit: the hold wait returned before the backstop release, so a
+        forced boost could stay pinned while a planned charge waited."""
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=150.0)
+        _hold_recognised(facade, data, cfg)
+        facade._backstop_holding = True
+        data.active_mode = BatteryMode.BOOST_CHARGING
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            cfg,
+            plan_mode=BatteryMode.GRID_CHARGING,
+            now=T0 + timedelta(minutes=20),
+        )
+        assert facade._backstop_holding is False
+        assert data.active_mode == BatteryMode.SELF_CONSUMPTION
+        assert data.debug_mode_source == "precharge_backstop_release"
 
     def test_margin_zero_turns_hold_handling_off(self):
         """precharge_runway_margin_min=0 is the operator's off switch: no wait,

@@ -271,9 +271,6 @@ class StateMachine:
         self._MIN_CORRECTION_INTERVAL = timedelta(
             minutes=STATE_MACHINE_MIN_CORRECTION_INTERVAL_MINUTES
         )
-        # Issue #1282: the last correction made for a BOOST grid-on mismatch, the
-        # clock for that mismatch's cooldown exemption (_correction_cooldown_active).
-        self._last_grid_on_exempt_correction: datetime | None = None
         # Flag to skip debounce on first transition after startup grace
         self._skip_next_debounce: bool = False
         # Track last successful transition for health check intelligence
@@ -2590,63 +2587,6 @@ class StateMachine:
         self._last_reserve_step = dt_util.now()
         return True
 
-    def _boost_grid_on_mismatch(self, expected_grid_charging: bool | None) -> bool:
-        """A committed BOOST needs grid charging on and the switch reads off."""
-        if self._commanded_mode != BatteryMode.BOOST_CHARGING:
-            return False
-        if expected_grid_charging is not True:
-            return False
-        switch = self._battery_controller._read_bool(  # noqa: SLF001
-            self._battery_controller._get_entity_id(  # noqa: SLF001
-                "teslemetry_allow_charging_from_grid"
-            )
-        )
-        return switch is False
-
-    def _correction_cooldown_active(
-        self, expected_grid_charging: bool | None, now: datetime
-    ) -> bool:
-        """True while a health-check correction must wait out the cooldown.
-
-        Issue #1282 exemption: inside one BOOST, a solar-only boost turning the
-        grid back on has no mode change, so only the health check applies it,
-        and this cooldown would hold grid-on back up to five minutes after an
-        unrelated correction. Grid-on is the safe direction (main reached it
-        through an immediate transition), so the mismatch "BOOST, grid expected
-        on, switch reads off" is exempt. It reads current state only, so it holds
-        whatever earlier checks saw.
-
-        The exemption has its own ``_MIN_CORRECTION_INTERVAL`` clock, restarted by
-        every correction made for that mismatch, exempt or ordinary. When the
-        write never lands (commands gated, or not reaching the Powerwall) the
-        switch keeps reading off, and a persistent mismatch is then corrected no
-        faster than main's cadence. Turning the grid off, an unreadable switch
-        and every other mismatch keep the ordinary cooldown only.
-        """
-        grid_on = self._boost_grid_on_mismatch(expected_grid_charging)
-        since = (
-            None
-            if self._last_health_correction is None
-            else now - self._last_health_correction
-        )
-        if since is None or since >= self._MIN_CORRECTION_INTERVAL:
-            if grid_on:
-                self._last_grid_on_exempt_correction = now
-            return False
-        if grid_on and (
-            self._last_grid_on_exempt_correction is None
-            or now - self._last_grid_on_exempt_correction
-            >= self._MIN_CORRECTION_INTERVAL
-        ):
-            self._last_grid_on_exempt_correction = now
-            return False
-        _LOGGER.debug(
-            "[HEALTH CHECK] Mismatch detected but correction cooldown active "
-            "(%.0fs remaining)",
-            (self._MIN_CORRECTION_INTERVAL - since).total_seconds(),
-        )
-        return True
-
     async def _perform_health_check(self, data: CoordinatorData) -> None:
         """Verify hardware state matches commanded mode.
 
@@ -2708,7 +2648,18 @@ class StateMachine:
         )
 
         if not is_valid:
-            if self._correction_cooldown_active(expected_grid_charging, now):
+            # Check if we're in cooldown period
+            if (
+                self._last_health_correction is not None
+                and now - self._last_health_correction < self._MIN_CORRECTION_INTERVAL
+            ):
+                remaining = (
+                    self._MIN_CORRECTION_INTERVAL - (now - self._last_health_correction)
+                ).total_seconds()
+                _LOGGER.debug(
+                    "[HEALTH CHECK] Mismatch detected but correction cooldown active (%.0fs remaining)",
+                    remaining,
+                )
                 return
 
             # Log the mismatch with detailed diagnostics. Issue #1209: the

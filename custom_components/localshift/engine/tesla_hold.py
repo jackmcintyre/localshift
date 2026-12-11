@@ -44,6 +44,11 @@ HOLD_PLATEAU_BAND_PCT = 3.0
 a few minutes at ~4 kW, a point of SOC, then idle again) until SOC rises this
 far above where the hold began. A real resume of charging clears it."""
 
+HOLD_LOST_AFTER = timedelta(minutes=10)
+"""Once recognised, the hold also ends when the idle-while-exporting signature has
+been gone this long (Tesla resumed charging, or the export stopped), whether or not
+SOC has moved. Bursts shorter than this are ridden through."""
+
 
 @dataclass
 class TeslaHoldDetector:
@@ -54,6 +59,7 @@ class TeslaHoldDetector:
     plateau_soc: float | None = None
     last_seen: datetime | None = None
     burst_since: datetime | None = None
+    lost_since: datetime | None = None
 
     @property
     def held(self) -> bool:
@@ -65,6 +71,7 @@ class TeslaHoldDetector:
         self.plateau_soc = None
         self.last_seen = None
         self.burst_since = None
+        self.lost_since = None
 
     def update(
         self,
@@ -89,12 +96,7 @@ class TeslaHoldDetector:
         signature = abs(battery_kw) <= HOLD_IDLE_KW and -grid_kw > HOLD_EXPORT_KW
 
         if self.held:
-            if self.plateau_soc is not None and soc > (
-                self.plateau_soc + HOLD_PLATEAU_BAND_PCT
-            ):
-                self.reset()
-                return False
-            return True
+            return self._still_held(now, soc, signature)
 
         if not signature:
             if self._small_burst(now, battery_kw, grid_kw):
@@ -111,6 +113,24 @@ class TeslaHoldDetector:
             self.plateau_soc = soc
             return True
         return False
+
+    def _still_held(self, now: datetime, soc: float, signature: bool) -> bool:
+        """Keep a recognised hold, or end it: SOC off the plateau, or the signature
+        gone for ``HOLD_LOST_AFTER`` (bursts shorter than that are ridden through)."""
+        if self.plateau_soc is not None and soc > (
+            self.plateau_soc + HOLD_PLATEAU_BAND_PCT
+        ):
+            self.reset()
+            return False
+        if signature:
+            self.lost_since = None
+            return True
+        if self.lost_since is None:
+            self.lost_since = now
+        if now - self.lost_since >= HOLD_LOST_AFTER:
+            self.reset()
+            return False
+        return True
 
     def _small_burst(self, now: datetime, battery_kw: float, grid_kw: float) -> bool:
         """True while a short, small charge burst interrupts a candidate."""
