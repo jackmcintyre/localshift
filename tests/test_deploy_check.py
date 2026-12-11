@@ -920,6 +920,84 @@ def test_preflight_cli_exit_codes(monkeypatch, capsys):
     assert "FAIL  no grid charge within 30 min" in capsys.readouterr().out
 
 
+def _readable_refusals(ents):
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    return [c for c in dc.preflight(ents, now) if not c.ok]
+
+
+def test_preflight_healthy_dump_is_readable():
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    checks = dc.preflight(_plan_ents(now, ["hold"] * 12), now)
+    readable = next(c for c in checks if c.name == "plan and summary readable")
+    assert readable.ok and _failed(checks) == []
+
+
+@pytest.mark.parametrize("eid", [dc.PLAN, dc.SUMMARY])
+def test_preflight_refuses_a_missing_entity(eid):
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 12)
+    del ents[eid]
+    failed = _readable_refusals(ents)
+    assert [c.name for c in failed][0] == "plan and summary readable"
+    assert f"{eid} is missing" in failed[0].detail
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+def test_preflight_refuses_an_unreadable_state(state):
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 12)
+    ents[dc.PLAN]["state"] = state
+    failed = _readable_refusals(ents)
+    assert f"{dc.PLAN} is {state}" in failed[0].detail
+
+
+def test_preflight_refuses_an_absent_decisions_attribute():
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 12)
+    del ents[dc.PLAN]["attributes"]["decisions"]
+    failed = _readable_refusals(ents)
+    assert "plan has no decisions attribute" in failed[0].detail
+    # An empty list is a valid plan.
+    ents[dc.PLAN]["attributes"]["decisions"] = []
+    assert _readable_refusals(ents) == []
+
+
+def test_preflight_refuses_an_absent_config_options():
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 12)
+    del ents[dc.SUMMARY]["attributes"]["config_options"]
+    failed = _readable_refusals(ents)
+    assert "summary has no config_options attribute" in failed[0].detail
+
+
+def test_preflight_refuses_everything_unreadable():
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    assert "plan and summary readable" in _failed(dc.preflight({}, now))
+
+
+def test_preflight_refuses_a_missing_runway_slack_below_target():
+    now = datetime(2026, 10, 14, 13, 0, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 8, slack=None)
+    ents[dc.SUMMARY]["attributes"].update(initial_soc_pct=60.0)
+    checks = dc.preflight(ents, now)
+    assert _failed(checks) == ["runway slack over 30 min"]
+    assert "could not be read" in checks[-1].detail
+    # Unknown SOC keeps the check too; at or above target it is skipped.
+    ents[dc.SUMMARY]["attributes"].update(initial_soc_pct=None)
+    assert _failed(dc.preflight(ents, now)) == ["runway slack over 30 min"]
+    ents[dc.SUMMARY]["attributes"].update(initial_soc_pct=100.0)
+    assert _failed(dc.preflight(ents, now)) == []
+
+
+def test_preflight_cli_exits_1_when_the_plan_is_unreadable(monkeypatch, capsys):
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 12)
+    del ents[dc.PLAN]
+    monkeypatch.setattr(dc, "fetch_live_states", lambda: ents)
+    assert dc.main(["--preflight"]) == 1
+    assert "FAIL  plan and summary readable" in capsys.readouterr().out
+
+
 # --wait-restart: the after dump may only be taken once HA has really restarted.
 
 STARTED = datetime(2026, 10, 15, 21, 5, 30)

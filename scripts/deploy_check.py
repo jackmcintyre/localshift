@@ -48,6 +48,10 @@ Run with --preflight (and no dumps) before reserving: it reads the live plan
 and refuses (exit 1) inside the demand window, when a grid-charge slot starts
 or is running within the next 30 minutes, or when the pre-charge backstop is
 active or within 30 minutes of firing. A restart cuts off a charge in flight.
+It also refuses when it cannot read what it judges: the plan or summary
+sensor missing, unavailable or unknown, the plan without a decisions
+attribute, the summary without config_options, or no runway slack while the
+battery is below target. An unreadable gate must refuse.
 
 Usage
 -----
@@ -628,8 +632,33 @@ def _hhmm(value, default: str) -> str:
     return str(value)[:5] if value else default
 
 
+UNREADABLE_STATES = ("unavailable", "unknown")
+
+
+def _unreadable(ents: dict[str, dict]) -> list[str]:
+    """What the pre-flight cannot read; an unreadable gate must refuse.
+
+    A missing entity, an unavailable/unknown state, a plan without a
+    ``decisions`` attribute (an empty list is a valid plan) or a summary
+    without ``config_options`` all mean the checks below would pass blind.
+    """
+    problems = []
+    for label, eid in (("plan", PLAN), ("summary", SUMMARY)):
+        state = _state(ents, eid)
+        if state is None:
+            problems.append(f"{label} entity {eid} is missing")
+        elif state in UNREADABLE_STATES:
+            problems.append(f"{label} entity {eid} is {state}")
+    if "decisions" not in _attrs(ents, PLAN):
+        problems.append("plan has no decisions attribute")
+    if not isinstance(_attrs(ents, SUMMARY).get("config_options"), dict):
+        problems.append("summary has no config_options attribute")
+    return problems
+
+
 def preflight(ents: dict[str, dict], now: datetime) -> list[Check]:
     """Is it safe to restart now? ``now`` must be timezone-aware local time."""
+    unreadable = _unreadable(ents)
     summary = _attrs(ents, SUMMARY)
     opts = summary.get("config_options") or {}
     start = _hhmm(opts.get("demand_window_start"), DEFAULT_DW[0])
@@ -656,15 +685,23 @@ def preflight(ents: dict[str, dict], now: datetime) -> list[Check]:
     target = _as_float(opts.get("battery_target"))
     # At or above target the slack is pure time to the window, which protects
     # nothing: the demand-window check already covers it. Unknown SOC or
-    # target keeps the check.
+    # target keeps the check, and an unreadable slack then refuses: unknown
+    # runway close to a pre-charge is the risky case.
     no_precharge = soc is not None and target is not None and soc >= target
-    runway_ok = no_precharge or slack is None or slack > RESTART_CLEAR_MIN
+    runway_ok = no_precharge or (slack is not None and slack > RESTART_CLEAR_MIN)
     runway_detail = (
         f"skipped: SOC {soc} at or above target {target}"
         if no_precharge
+        else "precharge_runway_slack_min could not be read"
+        if slack is None
         else f"{slack} min"
     )
     return [
+        Check(
+            "plan and summary readable",
+            not unreadable,
+            "; ".join(unreadable) if unreadable else "ok",
+        ),
         Check("outside the demand window", not in_dw, f"{clock}, window {start}-{end}"),
         Check(
             f"over {DW_START_BUFFER_MIN} min before the demand window",
