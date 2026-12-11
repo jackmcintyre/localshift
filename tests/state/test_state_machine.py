@@ -1857,7 +1857,7 @@ class TestGridChargingListener:
         captured = self._patch_track(monkeypatch)
         state_machine.start_grid_charging_listener(mock_hass)
 
-        async def _boost_with_own_switch_event(data, dry_run):
+        async def _boost_with_own_switch_event(data, dry_run, **_kwargs):
             # The switch.turn_on lands and its state event fires mid-transition,
             # then the client waits before reading the switch back.
             captured["callback"](self._make_event("on"))

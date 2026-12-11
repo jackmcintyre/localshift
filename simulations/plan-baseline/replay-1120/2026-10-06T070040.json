@@ -109,6 +109,7 @@
      "sell_estimate": false,
      "sell_source": "forecast_current"
     },
+    "solar_topup_slack_min": 375.0,
     "spike_export": {
      "admitted": false,
      "enabled": true,
@@ -293,6 +294,7 @@
      "sell_estimate": false,
      "sell_source": "forecast_current"
     },
+    "solar_topup_slack_min": 375.0,
     "spike_export": {
      "admitted": false,
      "enabled": true,
@@ -501,6 +503,7 @@
      "sell_estimate": false,
      "sell_source": "forecast_current"
     },
+    "solar_topup_slack_min": 274.0,
     "spike_export": {
      "admitted": false,
      "enabled": true,

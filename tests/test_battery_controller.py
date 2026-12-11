@@ -336,6 +336,42 @@ class TestSetBoostCharge:
         assert reserve_call is not None
         assert reserve_call[0][2]["value"] == 100
 
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("mock_battery_sleep")
+    async def test_set_boost_charge_solar_only_turns_grid_off(
+        self, battery_controller, coordinator_data, mock_hass
+    ):
+        """Issue #1282: a solar-only boost writes allow_charging_from_grid OFF."""
+        mock_hass.services.async_call.return_value = None
+
+        def mock_get_state(entity_id):
+            if entity_id is None:
+                return None
+            state = MagicMock()
+            if "operation_mode" in entity_id:
+                state.state = "autonomous"
+            elif "backup_reserve" in entity_id:
+                state.state = "100"
+            elif "allow_export" in entity_id:
+                state.state = TESLEMETRY_EXPORT_PV_ONLY
+            elif "allow_charging_from_grid" in entity_id:
+                state.state = "off"
+            return state
+
+        mock_hass.states.get = mock_get_state
+
+        result = await battery_controller.set_boost_charge(
+            coordinator_data, grid_charging=False
+        )
+
+        assert result is True
+        switch_calls = [
+            call[0][1]
+            for call in mock_hass.services.async_call.call_args_list
+            if call[0][0] == "switch"
+        ]
+        assert switch_calls == ["turn_off"]
+
 
 # =============================================================================
 # SET_FORCE_DISCHARGE TESTS

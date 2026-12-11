@@ -441,9 +441,16 @@ class BatteryController:
         return True
 
     async def set_boost_charge(
-        self, data: CoordinatorData, dry_run: bool = False
+        self,
+        data: CoordinatorData,
+        dry_run: bool = False,
+        grid_charging: bool = True,
     ) -> bool:
         """Set battery to boost charge mode (autonomous, reserve=100).
+
+        ``grid_charging=False`` is the issue #1282 solar-only top-up: the same
+        reserve and export settings with ``allow_charging_from_grid`` off, so the
+        battery fills from surplus solar only.
 
         Returns:
             True if successful, False otherwise.
@@ -453,7 +460,7 @@ class BatteryController:
         # This method can be called manually (via button) or automatically (via state machine)
 
         if dry_run:
-            _LOGGER.info("DRY RUN: set_boost_charge")
+            _LOGGER.info("DRY RUN: set_boost_charge (grid_charging=%s)", grid_charging)
             return True
 
         # Capture initial state for diagnostics
@@ -486,9 +493,11 @@ class BatteryController:
             name="boost_charge",
             steps=(
                 TransitionStep(
-                    action=lambda: self._service_client.set_grid_charging_allowed(True),
+                    action=lambda: self._service_client.set_grid_charging_allowed(
+                        grid_charging
+                    ),
                     failure_message=(
-                        "Aborting boost charge mode: Failed to enable grid charging"
+                        "Aborting boost charge mode: Failed to set grid charging"
                     ),
                 ),
                 TransitionStep(

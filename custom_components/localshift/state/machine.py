@@ -702,12 +702,12 @@ class StateMachine:
         )
 
     def _build_boost_charging_config(self, data: CoordinatorData) -> ModeConfig:
-        """Build BOOST_CHARGING config."""
+        """Build BOOST_CHARGING config (solar-only when the facade says so, #1282)."""
         return ModeConfig(
             operation_mode="autonomous",
             backup_reserve=100.0,
             export_mode=TESLEMETRY_EXPORT_PV_ONLY,
-            grid_charging_allowed=True,
+            grid_charging_allowed=not data.boost_solar_only,
         )
 
     def _build_spike_discharge_config(self, data: CoordinatorData) -> ModeConfig:
@@ -2047,7 +2047,9 @@ class StateMachine:
         self, data: CoordinatorData, config: ModeConfig, dry_run: bool
     ) -> bool:
         """Execute BOOST_CHARGING transition."""
-        return await self._battery_controller.set_boost_charge(data, dry_run)
+        return await self._battery_controller.set_boost_charge(
+            data, dry_run, grid_charging=config.grid_charging_allowed
+        )
 
     async def _execute_spike_discharge_transition(
         self, data: CoordinatorData, config: ModeConfig, dry_run: bool
@@ -2257,7 +2259,7 @@ class StateMachine:
         return True
 
     def _get_expected_state_for_mode(
-        self, mode: BatteryMode
+        self, mode: BatteryMode, data: CoordinatorData | None = None
     ) -> tuple[str, int, str, bool]:
         """Get the expected hardware state for a given mode.
 
@@ -2288,8 +2290,12 @@ class StateMachine:
             # Grid charging must be enabled for this mode.
             return ("backup", -1, TESLEMETRY_EXPORT_PV_ONLY, True)  # reserve is dynamic
         elif mode == BatteryMode.BOOST_CHARGING:
-            # Boost charging needs grid charging enabled for fast charging
-            return ("autonomous", 100, TESLEMETRY_EXPORT_PV_ONLY, True)
+            # Boost charging needs grid charging enabled for fast charging, except
+            # the issue #1282 solar-only top-up. Reading the flag here is what lets
+            # the health check flip the switch when a boost changes between the two
+            # without a mode change.
+            solar_only = bool(getattr(data, "boost_solar_only", False))
+            return ("autonomous", 100, TESLEMETRY_EXPORT_PV_ONLY, not solar_only)
         elif mode == BatteryMode.SPIKE_DISCHARGE:
             # Discharge modes don't need grid charging
             return ("autonomous", 10, TESLEMETRY_EXPORT_BATTERY_OK, False)
@@ -2593,7 +2599,7 @@ class StateMachine:
             return
 
         expected_op, expected_reserve, expected_export, expected_grid_charging = (
-            self._get_expected_state_for_mode(self._commanded_mode)
+            self._get_expected_state_for_mode(self._commanded_mode, data)
         )
 
         # Skip if we don't have expected values
