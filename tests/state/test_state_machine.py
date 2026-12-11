@@ -4445,6 +4445,25 @@ class TestSolarOnlyBoostGridOnFlip:
         )
 
     @pytest.mark.asyncio
+    async def test_persistent_mismatch_is_rewritten_no_faster_than_main(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        """The write never lands (commands gated or not reaching the Powerwall).
+        Over 10 health checks a minute apart, the exemption fires once and the
+        ordinary cooldown once: 2 writes, main's rate, not one per check."""
+        start = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+        self._boost(state_machine, coordinator_data, mock_battery_controller, False)
+        state_machine._last_health_correction = start - timedelta(minutes=1)
+        coordinator_data.boost_solar_only = False
+        for minute in range(10):
+            with patch(
+                "custom_components.localshift.state.machine.dt_util.now",
+                return_value=start + timedelta(minutes=minute),
+            ):
+                await state_machine._perform_health_check(coordinator_data)
+        assert mock_battery_controller.set_boost_charge.await_count == 2
+
+    @pytest.mark.asyncio
     async def test_switch_already_on_keeps_the_cooldown(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
