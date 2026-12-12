@@ -153,6 +153,9 @@ class OptimizerFacade:
         # A planned charge won a blind cycle: keep yielding to the plan while it
         # keeps charging, so slack flickering None/number cannot flap the mode.
         self._plan_won: bool = False
+        # This cycle the latched nudge stood aside for the plan: its release commit
+        # is the plan winning, not a backstop release (decision-log source).
+        self._yielded_to_plan: bool = False
         # When run_inline first ran, for _STARTUP_SOC_GRACE.
         self._first_run_at: datetime | None = None
 
@@ -807,7 +810,11 @@ class OptimizerFacade:
                     data,
                     _BatteryMode.SELF_CONSUMPTION if waiting else new_mode,
                     True,
-                    mode_source="precharge_backstop_release",
+                    mode_source=(
+                        "tesla_hold_plan_wins"
+                        if self._yielded_to_plan
+                        else "precharge_backstop_release"
+                    ),
                 )
                 return
             if waiting:
@@ -889,6 +896,7 @@ class OptimizerFacade:
         # Execution backstop (2026-07-27): strictly after the safety gate, so a
         # blocked cycle can never reach it. Force-commits the pre-charge the plan
         # already contains when the token has starved it out.
+        self._yielded_to_plan = False
         backstop_mode = self._precharge_backstop_mode(
             data, result, optimizer_config, current_slot_idx
         )
@@ -1105,6 +1113,7 @@ class OptimizerFacade:
             self._plan_won = True
         mode = self._hold_nudge(data, optimizer_config)
         plan_wins = self._plan_won and plan_charging
+        self._yielded_to_plan = plan_wins
         return mode if permitted and not plan_wins else None
 
     def _note_hold(

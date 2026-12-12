@@ -506,6 +506,7 @@ class TestHoldNudge:
         assert data.active_mode == BatteryMode.GRID_CHARGING
         assert data.boost_solar_only is False
         assert facade._nudge_holding is True  # kept; resumes when the plan lets go
+        assert data.debug_mode_source == "tesla_hold_plan_wins"
 
         _assign(facade, data, cfg, now=T0 + timedelta(minutes=150))
         assert data.debug_mode_source == "tesla_hold_nudge"
