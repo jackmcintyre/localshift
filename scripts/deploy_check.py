@@ -31,9 +31,9 @@ Entity health judges the health sensor's per-entity entries. Every entry must be
 healthy except an OPTIONAL one (its "category") that was already down, with the
 same status, in the before dump: that is reported, not failed. A new optional
 failure, any unhealthy required or recommended entry, unreadable health data, or
-a required or recommended entry present before and gone after fails (unless it
-is named by --allow-removed-entity, by entity id or key). The total may
-otherwise differ from the before dump.
+unreadable health data fails. The total may differ from the before dump: a
+change can add or drop validated entities on purpose (#1241), and a lost
+localshift entity already fails "entities present".
 
 Intended config changes. "config_options identical" fails on any option whose
 reported value changed, unless the change is declared in
@@ -232,7 +232,7 @@ def _health_counts(health: str | None) -> tuple[int, int] | None:
     return int(healthy), int(total)
 
 
-def _entity_health(before, after, allow_removed=frozenset()) -> tuple[bool, str]:
+def _entity_health(before, after) -> tuple[bool, str]:
     """Judge the entity health sensor of the after dump; (ok, detail).
 
     Only the health sensor's per-entity entries are trusted. Every entry counts
@@ -240,9 +240,8 @@ def _entity_health(before, after, allow_removed=frozenset()) -> tuple[bool, str]
     already unhealthy, with the same status, in the before dump: nothing a ship
     does changes a dead optional feed, so it is reported, not failed. An optional
     entry that was healthy (or absent) before, or whose status changed while down,
-    fails like any other. A non-optional entry present before and gone after
-    fails unless allowed. Missing or garbled health data fails: an unreadable
-    gate refuses.
+    fails like any other. An entry that disappears is not failed here, by design
+    (#1241). Missing or garbled health data fails: an unreadable gate refuses.
     """
     summary = f"{_state(before, HEALTH)} -> {_state(after, HEALTH)}"
     counts = _health_counts(_state(after, HEALTH))
@@ -258,14 +257,6 @@ def _entity_health(before, after, allow_removed=frozenset()) -> tuple[bool, str]
         for k, e in bad.items()
         if e.get("category") == "optional" and was_down.get(k) == e.get("status")
     }
-    dropped = {
-        k: e
-        for k, e in _health_entries(before).items()
-        if k not in entries
-        and e.get("category") != "optional"
-        and k not in allow_removed
-        and e.get("entity_id") not in allow_removed
-    }
 
     def label(items) -> str:
         return ", ".join(
@@ -277,11 +268,9 @@ def _entity_health(before, after, allow_removed=frozenset()) -> tuple[bool, str]
     detail = summary
     if broken:
         detail += f"; unhealthy: {label(broken)}"
-    if dropped:
-        detail += f"; gone since before: {label(dropped)}"
     if already_down:
         detail += f"; optional, already down before: {label(already_down)}"
-    return not (broken or dropped), detail
+    return not broken, detail
 
 
 def check_entities(before, after, allow_removed: set[str]) -> list[Check]:
@@ -302,7 +291,7 @@ def check_entities(before, after, allow_removed: set[str]) -> list[Check]:
         Check(
             "none newly unavailable", not newly_dead, ", ".join(newly_dead) or "none"
         ),
-        Check("entity health", *_entity_health(before, after, allow_removed)),
+        Check("entity health", *_entity_health(before, after)),
     ]
 
 

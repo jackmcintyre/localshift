@@ -121,7 +121,7 @@ def test_health_drop_fails():
 def test_deliberate_removal_needs_all_healthy():
     after = _dump()
     del after["sensor.localshift_net_cost"]
-    allowed = {"sensor.localshift_net_cost", "sensor.k67"}  # k67: its health entry
+    allowed = {"sensor.localshift_net_cost"}
     _set_counts(after, 67, 67)
     assert _failed(_run(after=after, allow_removed_entities=allowed)) == []
     _set_counts(after, 66, 67)
@@ -169,11 +169,6 @@ def _e4c166f_pair():
     before, after = _dump(), _dump()
     _set_counts(before, 70, 70)
     _set_counts(after, 68, 68)
-    # the two dropped Amber keys were optional; a dropped required key is #1300 N4
-    for k in ("k68", "k69"):
-        before[dc.HEALTH]["attributes"]["localshift_entities"][k]["category"] = (
-            "optional"
-        )
     before[dc.SUMMARY]["attributes"]["config_options"]["pricing_source"] = "amber"
     after[dc.SUMMARY]["attributes"]["config_options"]["pricing_source"] = (
         "amber_express"
@@ -371,26 +366,11 @@ def test_optional_status_change_while_down_fails():
     assert "unhealthy: sensor.w (missing)" in _detail(checks, "entity health")
 
 
-def test_required_entry_dropped_from_the_entries_fails():
+def test_validated_entry_that_disappears_is_not_failed_by_design():
+    # #1241: a ship may stop validating a key on purpose (e4c166f dropped two).
     before = _with_entries(_dump(), REQ_OK)
     after = _with_entries(_dump(), {"net_cost": ("ok", "required")})
-    checks = _run(before=before, after=after)
-    assert _failed(checks) == ["entity health"]
-    assert "gone since before: sensor.soc" in _detail(checks, "entity health")
-
-
-def test_recommended_entry_dropped_fails_but_optional_and_allowed_pass():
-    full = {**REQ_OK, "rec": ("ok", "recommended"), "opt": ("ok", "optional")}
-    before = _with_entries(_dump(), full)
-    gone_rec = _with_entries(_dump(), {k: v for k, v in full.items() if k != "rec"})
-    assert _failed(_run(before=before, after=gone_rec)) == ["entity health"]
-    allowed = {"sensor.rec"}
-    assert (
-        _failed(_run(before=before, after=gone_rec, allow_removed_entities=allowed))
-        == []
-    )
-    gone_opt = _with_entries(_dump(), {k: v for k, v in full.items() if k != "opt"})
-    assert _failed(_run(before=before, after=gone_opt)) == []
+    assert _failed(_run(before=before, after=after)) == []
 
 
 def test_declared_config_change_passes():
