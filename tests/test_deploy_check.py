@@ -340,6 +340,44 @@ def test_down_optional_does_not_hide_a_real_required_failure():
     assert dc.not_settled(before, after) is None  # judged, and fails
 
 
+def test_new_optional_entry_with_no_status_fails():
+    # None == None must not excuse an entry that was never in the before dump.
+    before = _with_entries(_dump(), REQ_OK)
+    after = _with_entries(_dump(), {**REQ_OK, "x": ("ok", "optional")})
+    del after[dc.HEALTH]["attributes"]["entities"]["x"]["status"]
+    after[dc.HEALTH]["state"] = "2/3"
+    assert _failed(_run(before=before, after=after)) == ["entity health"]
+
+
+def test_optional_with_no_status_in_both_dumps_fails():
+    entries = {**REQ_OK, "x": ("ok", "optional")}
+    before, after = (_with_entries(_dump(), entries) for _ in range(2))
+    for ents in (before, after):
+        del ents[dc.HEALTH]["attributes"]["entities"]["x"]["status"]
+        ents[dc.HEALTH]["state"] = "2/3"
+    assert _failed(_run(before=before, after=after)) == ["entity health"]
+
+
+@pytest.mark.parametrize(
+    ("was", "now"),
+    [
+        (("unavailable", "optional"), ("unavailable", "required")),
+        (("unavailable", "required"), ("unavailable", "optional")),
+        (("stale", "optional"), ("missing", "optional")),
+    ],
+)
+def test_changed_optional_does_not_hold_a_real_failure_at_not_settled(was, now):
+    # soc is a real failure (unavailable, was ok); the weather entity moved, so it
+    # is not excused and the dump is judged (exit 1), not parked at exit 3.
+    before = _with_entries(_dump(), {**REQ_OK, "w": was})
+    after = _with_entries(
+        _dump(),
+        {"net_cost": ("ok", "required"), "soc": ("unknown", "required"), "w": now},
+    )
+    assert dc.not_settled(before, after) is None
+    assert _failed(_run(before=before, after=after)) == ["entity health"]
+
+
 def test_unknown_optional_that_was_ok_before_is_not_settled():
     before = _with_entries(_dump(), {**REQ_OK, "w": ("ok", "optional")})
     after = _with_entries(_dump(), {**REQ_OK, "w": ("unknown", "optional")})

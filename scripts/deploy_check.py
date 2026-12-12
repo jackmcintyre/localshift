@@ -191,18 +191,19 @@ def not_settled(before, after) -> str | None:
     Until the tick the health sensor reads "0/0"; just after it, entities that
     have not produced a value yet read "unknown". Only an entity that was
     healthy in the before dump counts, so a real breakage is still judged. An
-    optional entity already down before the restart is left out: it is never
-    going to settle, and must not hide a required entity's restart gap.
+    optional entity already down, unchanged, before the restart is left out (see
+    _excused): it is never going to settle, and must not hide a required
+    entity's restart gap. One that moved category or status is not left out.
     """
     health = _state(after, HEALTH)
     if health == "0/0":
         return "entity health 0/0: no health tick since the restart"
     was_ok = {k for k, e in _health_entries(before).items() if e.get("status") == "ok"}
-    down_optional = _optional_down(before)
+    excused = _excused(before, after)
     unhealthy = {
         k: e
         for k, e in _health_entries(after).items()
-        if e.get("status") != "ok" and k not in down_optional
+        if e.get("status") != "ok" and k not in excused
     }
     if unhealthy and all(
         e.get("status") == "unknown" and k in was_ok for k, e in unhealthy.items()
@@ -212,12 +213,23 @@ def not_settled(before, after) -> str | None:
     return None
 
 
-def _optional_down(ents: dict[str, dict]) -> dict[str, str | None]:
-    """{key: status} of the optional entries that are unhealthy in a dump."""
+def _excused(before, after) -> set[str]:
+    """Keys of optional entries already down, unchanged, in both dumps.
+
+    Excused only when both dumps call the entry optional and it carries the same
+    real (non-ok, non-missing) status before and after. A new entry, a category
+    move or a status change is not excused. Shared by not_settled() and the
+    health judgement so the two cannot drift apart.
+    """
+    was = _health_entries(before)
     return {
-        k: e.get("status")
-        for k, e in _health_entries(ents).items()
-        if e.get("category") == "optional" and e.get("status") != "ok"
+        k
+        for k, e in _health_entries(after).items()
+        if k in was
+        and e.get("category") == "optional"
+        and was[k].get("category") == "optional"
+        and e.get("status") not in (None, "ok")
+        and was[k].get("status") == e.get("status")
     }
 
 
@@ -251,12 +263,8 @@ def _entity_health(before, after) -> tuple[bool, str]:
     bad = {k: e for k, e in entries.items() if e.get("status") != "ok"}
     if counts != (len(entries) - len(bad), len(entries)):
         return False, f"{summary} (count disagrees with the per-entity entries)"
-    was_down = _optional_down(before)
-    already_down = {
-        k: e
-        for k, e in bad.items()
-        if e.get("category") == "optional" and was_down.get(k) == e.get("status")
-    }
+    excused = _excused(before, after)
+    already_down = {k: e for k, e in bad.items() if k in excused}
 
     def label(items) -> str:
         return ", ".join(
