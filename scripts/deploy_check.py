@@ -30,8 +30,8 @@ comparison.
 Entity health judges the health sensor's per-entity entries. Every entry must be
 healthy except an OPTIONAL one (its "category") that was already down, with the
 same status, in the before dump: that is reported, not failed. A new optional
-failure, any unhealthy required or recommended entry, unreadable health data, or
-unreadable health data fails. The total may differ from the before dump: a
+failure, or any unhealthy required or recommended entry, fails, as does
+unreadable health data. The total may differ from the before dump: a
 change can add or drop validated entities on purpose (#1241), and a lost
 localshift entity already fails "entities present".
 
