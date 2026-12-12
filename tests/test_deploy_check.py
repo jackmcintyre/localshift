@@ -121,7 +121,7 @@ def test_health_drop_fails():
 def test_deliberate_removal_needs_all_healthy():
     after = _dump()
     del after["sensor.localshift_net_cost"]
-    allowed = {"sensor.localshift_net_cost"}
+    allowed = {"sensor.localshift_net_cost", "sensor.k67"}  # k67: its health entry
     _set_counts(after, 67, 67)
     assert _failed(_run(after=after, allow_removed_entities=allowed)) == []
     _set_counts(after, 66, 67)
@@ -169,6 +169,11 @@ def _e4c166f_pair():
     before, after = _dump(), _dump()
     _set_counts(before, 70, 70)
     _set_counts(after, 68, 68)
+    # the two dropped Amber keys were optional; a dropped required key is #1300 N4
+    for k in ("k68", "k69"):
+        before[dc.HEALTH]["attributes"]["localshift_entities"][k]["category"] = (
+            "optional"
+        )
     before[dc.SUMMARY]["attributes"]["config_options"]["pricing_source"] = "amber"
     after[dc.SUMMARY]["attributes"]["config_options"]["pricing_source"] = (
         "amber_express"
@@ -309,6 +314,8 @@ def test_entry_without_a_category_counts_as_required():
 
 
 def test_unknown_since_restart_is_still_not_settled_beside_a_down_optional():
+    # B1: the dead optional is left out, so a required entry still "unknown"
+    # after the first tick waits (exit 3) instead of failing (exit 1).
     before = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", "optional")})
     after = _with_entries(
         _dump(),
@@ -318,18 +325,72 @@ def test_unknown_since_restart_is_still_not_settled_beside_a_down_optional():
             "w": ("unavailable", "optional"),
         },
     )
-    # an optional that is still down does not hide the restart gap
-    assert dc.not_settled(before, after) is None  # w was not ok before: judged
-    before_ok = _with_entries(_dump(), {**REQ_OK, "w": ("ok", "optional")})
-    after_unknown = _with_entries(
+    assert "sensor.soc" in dc.not_settled(before, after)
+    assert "sensor.w" not in dc.not_settled(before, after)
+    # Without the unknown entry the dead optional alone is settled, not waited on.
+    settled = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", "optional")})
+    assert dc.not_settled(before, settled) is None
+
+
+def test_down_optional_does_not_hide_a_real_required_failure():
+    before = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", "optional")})
+    after = _with_entries(
         _dump(),
         {
             "net_cost": ("ok", "required"),
-            "soc": ("unknown", "required"),
-            "w": ("ok", "optional"),
+            "soc": ("unavailable", "required"),
+            "w": ("unavailable", "optional"),
         },
     )
-    assert "sensor.soc" in dc.not_settled(before_ok, after_unknown)
+    assert dc.not_settled(before, after) is None  # judged, and fails
+
+
+def test_unknown_optional_that_was_ok_before_is_not_settled():
+    before = _with_entries(_dump(), {**REQ_OK, "w": ("ok", "optional")})
+    after = _with_entries(_dump(), {**REQ_OK, "w": ("unknown", "optional")})
+    assert "sensor.w" in dc.not_settled(before, after)
+
+
+@pytest.mark.parametrize(
+    ("was", "now"),
+    [("optional", "required"), ("required", "optional")],
+)
+def test_category_move_while_down_fails(was, now):
+    # Both dumps must call it optional before it is excused; a move either way is
+    # judged strictly (an optional turning required is a real change).
+    before = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", was)})
+    after = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", now)})
+    assert _failed(_run(before=before, after=after)) == ["entity health"]
+
+
+def test_optional_status_change_while_down_fails():
+    before = _with_entries(_dump(), {**REQ_OK, "w": ("stale", "optional")})
+    after = _with_entries(_dump(), {**REQ_OK, "w": ("missing", "optional")})
+    checks = _run(before=before, after=after)
+    assert _failed(checks) == ["entity health"]
+    assert "unhealthy: sensor.w (missing)" in _detail(checks, "entity health")
+
+
+def test_required_entry_dropped_from_the_entries_fails():
+    before = _with_entries(_dump(), REQ_OK)
+    after = _with_entries(_dump(), {"net_cost": ("ok", "required")})
+    checks = _run(before=before, after=after)
+    assert _failed(checks) == ["entity health"]
+    assert "gone since before: sensor.soc" in _detail(checks, "entity health")
+
+
+def test_recommended_entry_dropped_fails_but_optional_and_allowed_pass():
+    full = {**REQ_OK, "rec": ("ok", "recommended"), "opt": ("ok", "optional")}
+    before = _with_entries(_dump(), full)
+    gone_rec = _with_entries(_dump(), {k: v for k, v in full.items() if k != "rec"})
+    assert _failed(_run(before=before, after=gone_rec)) == ["entity health"]
+    allowed = {"sensor.rec"}
+    assert (
+        _failed(_run(before=before, after=gone_rec, allow_removed_entities=allowed))
+        == []
+    )
+    gone_opt = _with_entries(_dump(), {k: v for k, v in full.items() if k != "opt"})
+    assert _failed(_run(before=before, after=gone_opt)) == []
 
 
 def test_declared_config_change_passes():
