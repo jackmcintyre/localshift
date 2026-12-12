@@ -370,8 +370,8 @@ class TestHoldNudge:
 
     def test_tesla_ignores_the_nudge_grid_comes_on_at_the_floor(self):
         """SOC stays flat after the solar-only nudge (Tesla ignores it, or a cloud
-        the forecast missed). The nudge latch yields as soon as grid slack is
-        under the margin, exactly when the old runway arm fired."""
+        the forecast missed). The runway arm fires as on main, and the nudge latch
+        ends for good."""
         facade = OptimizerFacade()
         data = _data()
         cfg = _config(solar_topup_slack_min=150.0)
@@ -389,12 +389,13 @@ class TestHoldNudge:
         assert data.active_mode == BatteryMode.BOOST_CHARGING
         assert data.debug_mode_source == "runway_backstop"
         assert data.boost_solar_only is False
-        assert facade._nudge_holding is True  # paused, not ended
+        assert facade._nudge_holding is False  # ended, not paused
 
-    def test_nudge_resumes_solar_only_when_the_runway_arm_lets_go(self):
-        """The arm releases inside its 5-point deadband. Before #1282 the battery
-        then stopped short; the paused nudge carries on solar-only instead, which
-        cannot bring the grid on any later than the old code did."""
+    def test_nudge_does_not_resume_after_the_arm_lets_go(self):
+        """Round 4: a backstop firing ends the nudge for good. When the arm
+        releases (inside its deadband) the plan decides, as on main: no solar-only
+        BOOST is re-committed over a boost whose mode would not change, so the
+        grid stays allowed through the next decision."""
         facade = OptimizerFacade()
         data = _data()
         cfg = _config(solar_topup_slack_min=150.0)
@@ -405,11 +406,133 @@ class TestHoldNudge:
         _assign(facade, data, cfg, now=T0 + timedelta(minutes=175))
         assert data.debug_mode_source == "runway_backstop"
 
-        data.soc, data.battery_power_kw, data.grid_power_kw = 96.0, -4.5, 0.0
-        _assign(facade, data, cfg, now=T0 + timedelta(minutes=185))
+        cfg.precharge_runway_slack_min = 600.0  # the arm lets go
+        data.mode_decision_allowed = True
+        for minute in (185, 190, 195):
+            _assign(
+                facade,
+                data,
+                cfg,
+                plan_mode=BatteryMode.GRID_CHARGING,
+                now=T0 + timedelta(minutes=minute),
+            )
+            assert data.debug_mode_source != "tesla_hold_nudge", minute
+            assert data.boost_solar_only is False, minute
+        assert data.active_mode == BatteryMode.GRID_CHARGING
+        assert facade._nudge_holding is False
+
+    def test_an_ended_nudge_relatches_only_after_a_fresh_detection(self):
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=150.0)
+        _hold_recognised(facade, data, cfg)
+        cfg.solar_topup_slack_min = 10.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=140))
+        cfg.precharge_runway_slack_min = 14.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=145))
+        assert facade._nudge_holding is False
+
+        cfg.precharge_runway_slack_min = 600.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=150))
+        assert facade._nudge_holding is False  # same hold: no re-latch
+        assert facade._nudge_spent is True
+
+        # The hold ends (signature gone long enough) and is detected afresh.
+        data.battery_power_kw, data.grid_power_kw = -3.0, 0.0
+        for minute in range(155, 175, 5):
+            _assign(facade, data, cfg, now=T0 + timedelta(minutes=minute))
+        assert facade._tesla_hold.held is False
+        assert facade._nudge_spent is False
+        data.battery_power_kw, data.grid_power_kw = 0.0, -4.5
+        for minute in range(175, 200, 5):
+            _assign(facade, data, cfg, now=T0 + timedelta(minutes=minute))
+        assert facade._tesla_hold.held is True
+        assert facade._nudge_holding is True
+
+    def test_slack_none_prevents_latching_and_does_not_hold_back_the_plan(self):
+        """Runway slack None (e.g. SOC 14.995... at target 100) leaves the arm
+        blind: no nudge, no wait, so a planned grid top-up goes ahead as on main."""
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=10.0, precharge_runway_slack_min=None)
+        _hold_recognised(facade, data, cfg)
+        assert data.tesla_hold_active is True
+        assert facade._nudge_holding is False
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            cfg,
+            plan_mode=BatteryMode.GRID_CHARGING,
+            now=T0 + timedelta(minutes=20),
+        )
+        assert data.active_mode == BatteryMode.GRID_CHARGING
+        assert data.boost_solar_only is False
+
+    def test_blind_cycle_keeps_the_latched_nudge(self):
+        """Runway slack None is transient as SOC moves, so a latched nudge and its
+        solar-only BOOST carry on through it."""
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=150.0)
+        _hold_recognised(facade, data, cfg)
+        cfg.solar_topup_slack_min = 10.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=140))
+        assert facade._nudge_holding is True
+
+        cfg.precharge_runway_slack_min = None
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=145))
+        assert facade._nudge_holding is True
         assert data.active_mode == BatteryMode.BOOST_CHARGING
+        assert data.boost_solar_only is True
+
+    def test_planned_grid_charging_wins_on_a_blind_cycle(self):
+        facade = OptimizerFacade()
+        data = _data()
+        cfg = _config(solar_topup_slack_min=150.0)
+        _hold_recognised(facade, data, cfg)
+        cfg.solar_topup_slack_min = 10.0
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=140))
+
+        cfg.precharge_runway_slack_min = None
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            cfg,
+            plan_mode=BatteryMode.GRID_CHARGING,
+            now=T0 + timedelta(minutes=145),
+        )
+        assert data.active_mode == BatteryMode.GRID_CHARGING
+        assert data.boost_solar_only is False
+        assert facade._nudge_holding is True  # kept; resumes when the plan lets go
+
+        _assign(facade, data, cfg, now=T0 + timedelta(minutes=150))
         assert data.debug_mode_source == "tesla_hold_nudge"
         assert data.boost_solar_only is True
+
+    def test_the_real_slack_none_case_at_target_100(self):
+        """The reviewer's repro: at target 100% and SOC 14.9950347567031 the
+        planner cannot read a boost duration, so the runway slack it publishes is
+        None. The facade treats that as a blind arm, not as 'nothing to worry
+        about'."""
+        from custom_components.localshift.engine.core import DPPlanner
+
+        live = _config(
+            min_soc_pct=10.0,
+            demand_window_target_soc_pct=100.0,
+            charge_taper_start_pct=90.0,
+            charge_taper_min_factor=0.2,
+        )
+        assert DPPlanner._boost_minutes_to_close_gap(live, 14.9950347567031) is None
+        assert (
+            OptimizerFacade._runway_slack(_config(precharge_runway_slack_min=None))
+            is None
+        )
+        assert (
+            OptimizerFacade._runway_slack(_config(precharge_runway_slack_min=0.0))
+            == 0.0
+        )
 
     def test_no_hold_in_a_mode_localshift_commanded(self):
         """In PROACTIVE_EXPORT LocalShift itself told the battery to export."""

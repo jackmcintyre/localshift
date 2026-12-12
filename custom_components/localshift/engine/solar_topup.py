@@ -1,13 +1,10 @@
 """Solar-only top-up runway (issue #1282).
 
 How much longer LocalShift can wait before surplus solar alone must start
-charging the battery to reach the demand-window target on time. Two consumers
-in ``OptimizerFacade``:
-
-* whether a forced charge toward target may leave ``allow_charging_from_grid``
-  off (the slack exists at all: forecast surplus covers the gap), and
-* when to release Tesla's midday hold (the slack has fallen under
-  ``precharge_runway_margin_min``: as late as is safe).
+charging the battery to reach the demand-window target on time. One consumer in
+``OptimizerFacade``: when to release Tesla's midday hold with a solar-only nudge
+(the slack has fallen under ``precharge_runway_margin_min``: as late as is safe).
+None (solar alone is not known to reach target) leaves everything as on main.
 
 Pure function of the slots the planner already built, so the bias and live
 cloud corrections the facade applies to solar are already in it.
