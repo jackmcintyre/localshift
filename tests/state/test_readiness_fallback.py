@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from custom_components.localshift.const import (
+    READINESS_FALLBACK_RETRY_CAP_MINUTES,
     READINESS_LOSS_CONFIRM_SECONDS,
     READINESS_RECOVERY_CONFIRM_SECONDS,
     BatteryMode,
@@ -246,6 +247,26 @@ class TestPriceOutageAfterStartup:
             rig.tick(timedelta(seconds=60))
         assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
         assert rig.controller.set_self_consumption.await_count == 6
+
+    def test_fallback_retries_after_a_prolonged_outage(self, rig: _Rig) -> None:
+        """Keep the capped retry interval even after forty failed writes."""
+        rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+        write = rig.controller.set_self_consumption
+        write.return_value = False
+        rig.lose_prices()
+        rig.tick()
+        rig.tick(CONFIRM)
+        cap = timedelta(minutes=READINESS_FALLBACK_RETRY_CAP_MINUTES)
+        for _ in range(39):
+            rig.tick(cap)
+        assert write.await_count == 40
+
+        write.return_value = True
+        rig.tick(cap - timedelta(seconds=1))
+        assert write.await_count == 40
+        rig.tick(timedelta(seconds=1))
+        assert write.await_count == 41
+        assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
 
 
 class TestRecovery:
