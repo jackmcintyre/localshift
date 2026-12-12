@@ -150,6 +150,9 @@ class OptimizerFacade:
         # A nudge ends for good: it re-latches only through a fresh hold detection
         # (the detector letting go first), never from the same hold.
         self._nudge_spent: bool = False
+        # A planned charge won a blind cycle: keep yielding to the plan while it
+        # keeps charging, so slack flickering None/number cannot flap the mode.
+        self._plan_won: bool = False
         # When run_inline first ran, for _STARTUP_SOC_GRACE.
         self._first_run_at: datetime | None = None
 
@@ -1012,26 +1015,14 @@ class OptimizerFacade:
                 getattr(data, "grid_power_kw", None),
             )
             data.tesla_hold_active = held
-            if held and not was_held:
-                self._log_decision(
-                    data,
-                    f"Tesla hold recognised at {soc:.0f}% (target {target:.0f}%): "
-                    "battery idle while exporting. Waiting it out, not a shortfall.",
-                )
-
-            if not held:
-                self._nudge_spent = False
+            self._note_hold(data, held, was_held, backstop_firing, soc, target)
             # Runway slack None means the arm is blind (no interpretable runway), so
             # the grid floor cannot be trusted: no nudge, no wait, plan as on main.
             blind = self._runway_slack(optimizer_config) is None
             permitted = self._nudge_permitted(data, optimizer_config)
             if self._nudge_holding:
                 mode = self._latched_nudge_mode(
-                    data,
-                    optimizer_config,
-                    backstop_firing,
-                    permitted,
-                    blind and plan_mode == _BatteryMode.GRID_CHARGING,
+                    data, optimizer_config, backstop_firing, permitted, blind, plan_mode
                 )
                 return mode, False
 
@@ -1094,19 +1085,53 @@ class OptimizerFacade:
         optimizer_config: Any,
         backstop_firing: bool,
         permitted: bool,
-        plan_grid_wins: bool,
+        blind: bool,
+        plan_mode: Any,
     ) -> Any | None:
         """The latched nudge's mode this cycle, or None once it ends or skips.
 
         A backstop firing ends it for good. A cycle where the nudge is not
-        permitted (spike, price ceiling), or where the arm is blind and the plan
-        wants GRID_CHARGING, only skips it: the plan commits, the latch is kept.
+        permitted (spike, price ceiling), or where a planned charge won a blind
+        cycle and the plan is still charging, only skips it: the plan commits, the
+        latch is kept and the nudge resumes when the plan lets go.
         """
         if backstop_firing:
             self._end_nudge("a backstop fired", spent=True)
             return None
+        plan_charging = plan_mode in _CHARGE_MODES
+        if not plan_charging:
+            self._plan_won = False
+        elif blind:
+            self._plan_won = True
         mode = self._hold_nudge(data, optimizer_config)
-        return mode if permitted and not plan_grid_wins else None
+        plan_wins = self._plan_won and plan_charging
+        return mode if permitted and not plan_wins else None
+
+    def _note_hold(
+        self,
+        data: CoordinatorData,
+        held: bool,
+        was_held: bool,
+        backstop_firing: bool,
+        soc: float | None,
+        target: float | None,
+    ) -> None:
+        """Log a fresh recognition; a spent nudge needs the hold to end first.
+
+        Any backstop firing during a recognised hold, waiting or latched, uses the
+        hold up, so neither wait nor nudge saw-tooths after the arm lets go.
+        """
+        if not held:
+            self._nudge_spent = False
+            return
+        if backstop_firing:
+            self._nudge_spent = True
+        if not was_held:
+            self._log_decision(
+                data,
+                f"Tesla hold recognised at {soc:.0f}% (target {target:.0f}%): "
+                "battery idle while exporting. Waiting it out, not a shortfall.",
+            )
 
     def _hold_nudge(self, data: CoordinatorData, optimizer_config: Any) -> Any | None:
         """Keep the nudge latch, or end it and hand back to the backstops."""
@@ -1151,6 +1176,7 @@ class OptimizerFacade:
             _LOGGER.info("Tesla hold nudge ended: %s.", reason)
             self._nudge_spent = self._nudge_spent or spent
         self._nudge_holding = False
+        self._plan_won = False
 
     @staticmethod
     def _log_decision(data: CoordinatorData, reason: str) -> None:
