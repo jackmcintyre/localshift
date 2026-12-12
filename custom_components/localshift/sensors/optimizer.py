@@ -204,6 +204,13 @@ class OptimizerSummarySensor(LocalShiftSensorBase):
             "precharge_backstop_active": getattr(
                 d, "optimizer_precharge_backstop_active", False
             ),
+            # Issue #1282: Tesla's midday hold, whether the committed boost is
+            # solar-only, and how long a solar-only top-up can still wait.
+            "tesla_hold_active": getattr(d, "tesla_hold_active", False),
+            "boost_solar_only": getattr(d, "boost_solar_only", False),
+            "solar_topup_slack_min": _resolve_optional(
+                summary, d, "solar_topup_slack_min", None
+            ),
             # Runway telemetry for the pre-charge backstop (2026-07-28). Both are
             # solver-derived OptimizerConfig fields, so the summary is their natural
             # home (same as terminal_shortfall_pct); the coordinator-data fallback

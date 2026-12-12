@@ -53,6 +53,7 @@ from custom_components.localshift.engine.solar import (
     discounted_in_window_solar_soc,
     get_forecast_accuracy,
 )
+from custom_components.localshift.engine.solar_topup import solar_topup_slack_min
 from custom_components.localshift.engine.spike_event import find_funding_slots
 from custom_components.localshift.engine.spike_export import (
     apply_spike_export_admission,
@@ -1087,6 +1088,7 @@ class DPPlanner:
         config.hard_floor_suppressed_by_solar = False
         config.precharge_runway_slack_min = None
         config.precharge_runway_quantum_min = 0.0
+        config.solar_topup_slack_min = None
         config.pre_dw_charge_thresholds = compute_pre_dw_charge_thresholds(
             slots, config, terminal_penalty_idx, inputs.initial_soc_pct
         )
@@ -1459,6 +1461,10 @@ class DPPlanner:
         )
         config.precharge_runway_slack_min = self._precharge_runway_slack_min(
             slots, config, terminal_penalty_idx, inputs
+        )
+        # Issue #1282: the same runway question asked of surplus solar alone.
+        config.solar_topup_slack_min = solar_topup_slack_min(
+            slots, config, terminal_penalty_idx, inputs.initial_soc_pct
         )
         # The slack reading is quantized to slot 0's width (the DP has no clock, so the
         # time term can only step at slot boundaries while the SOC gap closes

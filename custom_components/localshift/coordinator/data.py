@@ -575,6 +575,16 @@ class CoordinatorData:
     """True while the pre-charge execution backstop is force-committing BOOST_CHARGING
     this cycle. Surfaced on the optimizer summary sensor."""
 
+    boost_solar_only: bool = False
+    """Issue #1282: the committed BOOST_CHARGING is the solar-only nudge that releases
+    Tesla's midday hold, so the boost write and the health check both keep
+    ``allow_charging_from_grid`` off. Set only when the facade commits a mode;
+    False for every other mode and for every backstop boost."""
+
+    tesla_hold_active: bool = False
+    """Issue #1282: Tesla's midday charge hold is recognised (SOC below target,
+    battery idle, exporting over 1 kW for 15 minutes or more)."""
+
     debug_plan_mode_pending: str | None = None
     """When the decision is frozen, the mode the plan would have selected
     ("plan wants X, decision held at Y"). None when no decision is pending."""

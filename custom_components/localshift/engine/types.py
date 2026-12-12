@@ -535,6 +535,16 @@ class OptimizerConfig:
     are unparseable, or degenerate battery capacity/rate/efficiency. A non-positive gap
     yields the full remaining runway (nothing to charge ⇒ all slack)."""
 
+    solar_topup_slack_min: float | None = None
+    """Solver-derived (set by ``DPPlanner._solve``, issue #1282): minutes LocalShift can
+    still wait before a charge on forecast surplus solar alone must start to reach the
+    demand-window target, measured from the end of slot 0. See
+    ``engine.solar_topup.solar_topup_slack_min``.
+
+    None means solar alone is not known to reach target (or the quantity is not
+    interpretable), and every consumer then keeps the grid available exactly as before.
+    Pure telemetry: the DP itself never reads it."""
+
     precharge_runway_quantum_min: float = 0.0
     """Solver-derived (set by ``DPPlanner._solve``): the width of slot 0, in minutes.
 

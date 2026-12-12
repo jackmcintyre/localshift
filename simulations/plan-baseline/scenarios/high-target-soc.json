@@ -111,6 +111,7 @@
      "sell_estimate": null,
      "sell_source": "forecast_window"
     },
+    "solar_topup_slack_min": null,
     "spike_export": {
      "admitted": false,
      "disabled_by": "switch.localshift_spike_discharge_enabled",
@@ -287,6 +288,7 @@
      "sell_estimate": null,
      "sell_source": "forecast_window"
     },
+    "solar_topup_slack_min": null,
     "spike_export": {
      "admitted": false,
      "disabled_by": "switch.localshift_spike_discharge_enabled",
@@ -483,6 +485,7 @@
      "sell_estimate": null,
      "sell_source": "forecast_window"
     },
+    "solar_topup_slack_min": null,
     "spike_export": {
      "admitted": false,
      "disabled_by": "switch.localshift_spike_discharge_enabled",

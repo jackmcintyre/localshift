@@ -33,6 +33,7 @@ from .optimizer_runner import (
 )
 from .outcomes import LEGACY_MODE_TO_ACTION
 from .slots import SlotBuilder
+from .tesla_hold import TeslaHoldDetector
 from .types import OptimizerInputs, PlannerAction
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +67,15 @@ PRECHARGE_RUNWAY_HYSTERESIS_MIN = 10.0
 # wanted to START charging may commit one of these and nothing else.
 _CHARGE_MODES = (_BatteryMode.GRID_CHARGING, _BatteryMode.BOOST_CHARGING)
 _CHARGE_MODE_VALUES = frozenset(m.value for m in _CHARGE_MODES)
+
+# Issue #1282: modes in which LocalShift expects the battery to take surplus
+# solar. Only there can an idle battery while exporting be Tesla's hold; in
+# PROACTIVE_EXPORT, HOLD, DEMAND_BLOCK and the rest LocalShift asked for it.
+_HOLD_OBSERVABLE_MODES = frozenset({
+    _BatteryMode.SELF_CONSUMPTION,
+    _BatteryMode.GRID_CHARGING,
+    _BatteryMode.BOOST_CHARGING,
+})
 
 # How long after the first plan an unread SOC is expected rather than a failure
 # (#1143): the SOC entity is routinely not loaded for the first second or two of a
@@ -132,6 +142,20 @@ class OptimizerFacade:
         # other arm's eligibility flag flickering) so a one-cycle blip cannot silently
         # reset the band to narrow — the failure the band exists to prevent.
         self._runway_holding: bool = False
+        # Issue #1282: Tesla's midday charge hold, and the latch for the solar-only
+        # nudge that releases it. The nudge latch keeps the boost committed once the
+        # charge it starts has moved SOC off the hold plateau (which ends the hold).
+        self._tesla_hold = TeslaHoldDetector()
+        self._nudge_holding: bool = False
+        # A nudge ends for good: it re-latches only through a fresh hold detection
+        # (the detector letting go first), never from the same hold.
+        self._nudge_spent: bool = False
+        # A planned charge won a blind cycle: keep yielding to the plan while it
+        # keeps charging, so slack flickering None/number cannot flap the mode.
+        self._plan_won: bool = False
+        # This cycle the latched nudge stood aside for the plan: its release commit
+        # is the plan winning, not a backstop release (decision-log source).
+        self._yielded_to_plan: bool = False
         # When run_inline first ran, for _STARTUP_SOC_GRACE.
         self._first_run_at: datetime | None = None
 
@@ -526,6 +550,11 @@ class OptimizerFacade:
         data.optimizer_summary["precharge_runway_slack_min"] = getattr(
             optimizer_config, "precharge_runway_slack_min", None
         )
+        # Issue #1282: how long a solar-only top-up can still wait (None: solar
+        # alone is not known to reach target, so the grid stays available).
+        data.optimizer_summary["solar_topup_slack_min"] = getattr(
+            optimizer_config, "solar_topup_slack_min", None
+        )
         # Load-sized export floor: published for the operator and for the state
         # machine, whose PROACTIVE_EXPORT reserve must stop where the plan does.
         export_floor_pct = float(getattr(optimizer_config, "export_floor_pct_now", 0.0))
@@ -761,34 +790,35 @@ class OptimizerFacade:
                 current_slot_idx,
                 decision_allowed,
             )
-            # Execution backstop (2026-07-27): strictly after the safety gate, so a
-            # blocked cycle can never reach it. Force-commits the pre-charge the plan
-            # already contains when the token has starved it out.
-            backstop_mode = self._precharge_backstop_mode(
-                data, result, optimizer_config, current_slot_idx
+            forced, hold_waiting = self._apply_forced_modes(
+                data, result, optimizer_config, current_slot_idx, new_mode
             )
-            backstop_source = "precharge_backstop"
-            if backstop_mode is None:
-                # #901's arm is gated on hard_target_floor, which the solver suppresses
-                # on any day solar looks sufficient — so its None here is "no floor to
-                # measure against", not "nothing to worry about". The runway arm covers
-                # exactly that blind spot, keyed on physical slack instead of a floor.
-                backstop_mode = self._runway_backstop_mode(
-                    data, optimizer_config, current_slot_idx
-                )
-                if backstop_mode is not None:
-                    backstop_source = "runway_backstop"
-            data.optimizer_precharge_backstop_active = backstop_mode is not None
-            if backstop_mode is not None:
-                self._backstop_holding = True
-                self._commit_or_hold_mode(
-                    data, backstop_mode, True, mode_source=backstop_source
-                )
+            if forced:
                 return
+            # Waiting out Tesla's hold: no top-up toward target yet. The nudge
+            # releases it; a cost-driven charge (before the urgency window, or at
+            # a price of 0 or less) goes ahead.
+            waiting = (
+                hold_waiting
+                and new_mode in _CHARGE_MODES
+                and self._is_top_up(data, optimizer_config, current_slot_idx)
+            )
+            # A forced boost is released first, so waiting never pins it (#1286
+            # review): while waiting, the release commits SELF_CONSUMPTION.
             if self._release_backstop_hold(data):
                 self._commit_or_hold_mode(
-                    data, new_mode, True, mode_source="precharge_backstop_release"
+                    data,
+                    _BatteryMode.SELF_CONSUMPTION if waiting else new_mode,
+                    True,
+                    mode_source=(
+                        "tesla_hold_plan_wins"
+                        if self._yielded_to_plan
+                        else "precharge_backstop_release"
+                    ),
                 )
+                return
+            if waiting:
+                data.debug_plan_mode_pending = new_mode.value
                 return
             # Issue #1159: no charge start in the price-boundary gap. Report the
             # grant unspent so the state machine refunds it.
@@ -843,6 +873,331 @@ class OptimizerFacade:
         if plan_charge and new_mode in _CHARGE_MODES:
             return True
         return bool(export_start and new_mode == _BatteryMode.PROACTIVE_EXPORT)
+
+    def _apply_forced_modes(
+        self,
+        data: CoordinatorData,
+        result: Any,
+        optimizer_config: Any,
+        current_slot_idx: int,
+        plan_mode: Any = None,
+    ) -> tuple[bool, bool]:
+        """Commit a forced charge when one is due; return ``(committed, hold_waiting)``.
+
+        The backstops run first and exactly as on main, so a forced charge is never
+        later than it was (the runway arm is the floor). Issue #1282: otherwise
+        Tesla's midday hold is waited out, not read as a shortfall. While solar can
+        still close the gap later, planned top-ups wait; once the solar runway falls
+        under the margin, a solar-only nudge releases it. A backstop firing ends the
+        nudge for good, so the grid is allowed as on main; it re-latches only
+        through a fresh hold detection. The nudge is gated like main's backstops
+        (see ``_nudge_permitted``).
+        """
+        # Execution backstop (2026-07-27): strictly after the safety gate, so a
+        # blocked cycle can never reach it. Force-commits the pre-charge the plan
+        # already contains when the token has starved it out.
+        self._yielded_to_plan = False
+        backstop_mode = self._precharge_backstop_mode(
+            data, result, optimizer_config, current_slot_idx
+        )
+        backstop_source = "precharge_backstop"
+        if backstop_mode is None:
+            # #901's arm is gated on hard_target_floor, which the solver suppresses
+            # on any day solar looks sufficient — so its None here is "no floor to
+            # measure against", not "nothing to worry about". The runway arm covers
+            # exactly that blind spot, keyed on physical slack instead of a floor.
+            backstop_mode = self._runway_backstop_mode(
+                data, optimizer_config, current_slot_idx
+            )
+            if backstop_mode is not None:
+                backstop_source = "runway_backstop"
+
+        nudge_mode, hold_waiting = self._tesla_hold_mode(
+            data,
+            optimizer_config,
+            backstop_firing=backstop_mode is not None,
+            plan_mode=plan_mode,
+        )
+        data.optimizer_precharge_backstop_active = (
+            backstop_mode is not None or nudge_mode is not None
+        )
+        if backstop_mode is not None:
+            self._backstop_holding = True
+            self._commit_or_hold_mode(
+                data, backstop_mode, True, mode_source=backstop_source
+            )
+            return True, False
+        if nudge_mode is not None:
+            self._backstop_holding = True
+            self._commit_or_hold_mode(
+                data, nudge_mode, True, mode_source="tesla_hold_nudge", solar_only=True
+            )
+            return True, False
+        return False, hold_waiting
+
+    @staticmethod
+    def _solar_slack(optimizer_config: Any) -> float | None:
+        """``solar_topup_slack_min`` as a number, or None when it is not known.
+
+        Issue #1282. None means forecast surplus alone is not known to reach target
+        before the DW, so an unreadable forecast keeps the grid available, as before.
+        """
+        slack = getattr(optimizer_config, "solar_topup_slack_min", None)
+        if isinstance(slack, bool) or not isinstance(slack, int | float):
+            return None
+        return float(slack)
+
+    def _is_top_up(
+        self, data: CoordinatorData, optimizer_config: Any, current_slot_idx: int
+    ) -> bool:
+        """A charge toward target, not a cost decision (issue #1282).
+
+        Only a charge inside the pre-DW urgency window tops up toward target. A
+        charge planned earlier (overnight, a cheap price) or at an import price of 0
+        or less is the planner's cost call and is left alone.
+        """
+        price = getattr(data, "general_price", None)
+        if isinstance(price, int | float) and price <= 0.0:
+            return False
+        return (
+            self._backstop_urgency_window(optimizer_config, current_slot_idx)
+            is not None
+        )
+
+    def _tesla_hold_mode(
+        self,
+        data: CoordinatorData,
+        optimizer_config: Any,
+        backstop_firing: bool = False,
+        plan_mode: Any = None,
+    ) -> tuple[Any | None, bool]:
+        """Decide what to do about Tesla's midday hold (issue #1282).
+
+        Returns ``(mode, waiting)``. ``mode`` is BOOST_CHARGING when the solar-only
+        nudge must be committed this cycle. ``waiting`` is True while the hold is
+        recognised and solar can still close the gap later: no planned top-up toward
+        target yet. The backstops are not stood down; they always run first.
+
+        Timing is the owner's decision on #1282, "as late as safe": the nudge fires
+        once ``solar_topup_slack_min`` (how long a solar-only top-up can still wait)
+        falls under ``precharge_runway_margin_min``, the margin the runway arm
+        already uses. Returns ``(None, False)`` when:
+
+        * ``backstop_firing``: a backstop forces a charge this cycle, as it would
+          have before #1282 (the runway arm with the grid allowed). The detector
+          still updates, and a latched nudge ENDS for good (it re-latches only
+          through a fresh hold detection), so after the backstop lets go the plan
+          decides, as on main. Tesla ignoring the nudge, or a cloud the forecast
+          missed, therefore brings the grid on when the old runway arm did, and it
+          stays allowed.
+        * the runway slack is None: the arm is blind, so the grid floor cannot be
+          trusted. No nudge latches and a planned top-up is not held back. A
+          nudge already latched is kept (the blind spot is transient as SOC
+          moves), but a planned GRID_CHARGING always wins that cycle.
+        * solar alone cannot reach target.
+        * the nudge is not permitted (``_nudge_permitted``): main's backstop
+          context and price-ceiling checks, plus an import price above 0.
+        * the margin is 0, the operator's off switch for the runway arm: hold
+          handling is off too (recognised and shown, never waited out or nudged).
+
+        In-lock only (it advances the detector and the nudge latch). Never raises.
+        """
+        try:
+            if not getattr(data, "mode_backstop_allowed", False):
+                return None, False
+            if getattr(data, "demand_window_active", False):
+                self._clear_hold(data, "the demand window has started")
+                return None, False
+            if data.active_mode not in _HOLD_OBSERVABLE_MODES:
+                self._clear_hold(data, f"LocalShift commanded {data.active_mode.value}")
+                return None, False
+
+            target = getattr(optimizer_config, "demand_window_target_soc_pct", None)
+            soc = getattr(data, "soc", None)
+            was_held = self._tesla_hold.held
+            held = self._tesla_hold.update(
+                dt_util.now(),
+                soc,
+                target,
+                getattr(data, "battery_power_kw", None),
+                getattr(data, "grid_power_kw", None),
+            )
+            data.tesla_hold_active = held
+            self._note_hold(data, held, was_held, backstop_firing, soc, target)
+            # Runway slack None means the arm is blind (no interpretable runway), so
+            # the grid floor cannot be trusted: no nudge, no wait, plan as on main.
+            blind = self._runway_slack(optimizer_config) is None
+            permitted = self._nudge_permitted(data, optimizer_config)
+            if self._nudge_holding:
+                mode = self._latched_nudge_mode(
+                    data, optimizer_config, backstop_firing, permitted, blind, plan_mode
+                )
+                return mode, False
+
+            slack = self._solar_slack(optimizer_config)
+            margin = float(
+                getattr(optimizer_config, "precharge_runway_margin_min", 0.0) or 0.0
+            )
+            if (
+                not held
+                or backstop_firing
+                or margin <= 0.0
+                or slack is None
+                or blind
+                or self._nudge_spent
+                or not permitted
+            ):
+                return None, False
+            if slack >= margin:
+                return None, True
+
+            self._nudge_holding = True
+            _LOGGER.warning(
+                "TESLA HOLD NUDGE: solar-only boost — soc=%.1f%% target=%.1f%% "
+                "solar runway slack=%.1f min < margin %.1f min.",
+                float(soc or 0.0),
+                float(target or 0.0),
+                slack,
+                margin,
+            )
+            self._log_decision(
+                data,
+                f"Tesla hold released with a solar-only boost at {soc:.0f}%: "
+                f"solar alone needs to start within {slack:.0f} min "
+                f"(margin {margin:.0f} min). Grid charging stays off.",
+            )
+            return _BatteryMode.BOOST_CHARGING, False
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("Tesla hold check failed (non-fatal): %s", exc)
+            return None, False
+
+    def _nudge_permitted(self, data: CoordinatorData, optimizer_config: Any) -> bool:
+        """The nudge may force BOOST only where main's backstops could (issue #1282).
+
+        Same context and price-ceiling checks the backstops run, so a pre-window
+        spike (PROACTIVE_EXPORT, SPIKE_DISCHARGE) wins over a latched nudge. An
+        import price of 0 or less also defers to the plan: a planned grid charge
+        then is a cost decision, and a solar-only boost would block it. A latched
+        nudge pauses while not permitted and resumes when it is again.
+        """
+        if not self._backstop_context_permits(data):
+            return False
+        if self._price_above_precharge_ceiling(data, optimizer_config):
+            return False
+        price = getattr(data, "general_price", None)
+        return not (isinstance(price, int | float) and price <= 0.0)
+
+    def _latched_nudge_mode(
+        self,
+        data: CoordinatorData,
+        optimizer_config: Any,
+        backstop_firing: bool,
+        permitted: bool,
+        blind: bool,
+        plan_mode: Any,
+    ) -> Any | None:
+        """The latched nudge's mode this cycle, or None once it ends or skips.
+
+        A backstop firing ends it for good. A cycle where the nudge is not
+        permitted (spike, price ceiling), or where a planned charge won a blind
+        cycle and the plan is still charging, only skips it: the plan commits, the
+        latch is kept and the nudge resumes when the plan lets go.
+        """
+        if backstop_firing:
+            self._end_nudge("a backstop fired", spent=True)
+            return None
+        plan_charging = plan_mode in _CHARGE_MODES
+        if not plan_charging:
+            self._plan_won = False
+        elif blind:
+            self._plan_won = True
+        mode = self._hold_nudge(data, optimizer_config)
+        plan_wins = self._plan_won and plan_charging
+        self._yielded_to_plan = plan_wins
+        return mode if permitted and not plan_wins else None
+
+    def _note_hold(
+        self,
+        data: CoordinatorData,
+        held: bool,
+        was_held: bool,
+        backstop_firing: bool,
+        soc: float | None,
+        target: float | None,
+    ) -> None:
+        """Log a fresh recognition; a spent nudge needs the hold to end first.
+
+        Any backstop firing during a recognised hold, waiting or latched, uses the
+        hold up, so neither wait nor nudge saw-tooths after the arm lets go.
+        """
+        if not held:
+            self._nudge_spent = False
+            return
+        if backstop_firing:
+            self._nudge_spent = True
+        if not was_held:
+            self._log_decision(
+                data,
+                f"Tesla hold recognised at {soc:.0f}% (target {target:.0f}%): "
+                "battery idle while exporting. Waiting it out, not a shortfall.",
+            )
+
+    def _hold_nudge(self, data: CoordinatorData, optimizer_config: Any) -> Any | None:
+        """Keep the nudge latch, or end it and hand back to the backstops."""
+        gap = self._live_target_gap_pct(data, optimizer_config)
+        if gap is None or gap <= 0.0:
+            self._end_nudge("the battery has reached target")
+            return None
+        margin = getattr(optimizer_config, "precharge_runway_margin_min", 0.0) or 0.0
+        if not isinstance(margin, int | float) or margin <= 0.0:
+            # The operator's off switch: no runway arm behind a solar-only boost,
+            # so fall back to main's behaviour (review of #1286, round 3).
+            self._end_nudge("the runway margin is 0 (hold handling off)")
+            return None
+        if self._solar_slack(optimizer_config) is None:
+            self._end_nudge("surplus solar can no longer reach target")
+            return None
+        return _BatteryMode.BOOST_CHARGING
+
+    def _clear_hold(self, data: CoordinatorData, reason: str) -> None:
+        """Forget the hold and the nudge (DW started, or LocalShift's own mode)."""
+        self._tesla_hold.reset()
+        self._end_nudge(reason)
+        self._nudge_spent = False
+        data.tesla_hold_active = False
+
+    @staticmethod
+    def _runway_slack(optimizer_config: Any) -> float | None:
+        """``precharge_runway_slack_min`` as a number, or None when it is unreadable."""
+        slack = getattr(optimizer_config, "precharge_runway_slack_min", None)
+        if isinstance(slack, bool) or not isinstance(slack, int | float):
+            return None
+        return float(slack)
+
+    def _end_nudge(self, reason: str, spent: bool = False) -> None:
+        """End the nudge latch, logging the end once.
+
+        ``spent`` (a backstop fired) also bars a re-latch from the same hold; the
+        other ends (target reached, margin 0, slack unreadable or solar short) can
+        re-latch once their condition clears.
+        """
+        if self._nudge_holding:
+            _LOGGER.info("Tesla hold nudge ended: %s.", reason)
+            self._nudge_spent = self._nudge_spent or spent
+        self._nudge_holding = False
+        self._plan_won = False
+
+    @staticmethod
+    def _log_decision(data: CoordinatorData, reason: str) -> None:
+        """Append an event to the decision log (same shape and cap as elsewhere)."""
+        data.decision_log.append({
+            "timestamp": dt_util.utcnow().isoformat(),
+            "old_mode": data.active_mode.value,
+            "new_mode": data.active_mode.value,
+            "reason": reason,
+        })
+        if len(data.decision_log) > 50:
+            data.decision_log = data.decision_log[-50:]
 
     def _release_backstop_hold(self, data: CoordinatorData) -> bool:
         """Return True when a forced BOOST must be released this cycle.
@@ -1293,6 +1648,7 @@ class OptimizerFacade:
         new_mode: Any,
         decision_allowed: bool,
         mode_source: str,
+        solar_only: bool = False,
     ) -> None:
         """Commit a freshly-decided mode, or hold the pinned mode when frozen.
 
@@ -1326,6 +1682,10 @@ class OptimizerFacade:
                     decision_time.isoformat(),
                 )
         data.active_mode = new_mode
+        # Issue #1282: only a boost can be solar-only; any other commit clears it.
+        data.boost_solar_only = bool(
+            solar_only and new_mode == _BatteryMode.BOOST_CHARGING
+        )
         data.debug_mode_source = mode_source
         data.debug_plan_mode_pending = None
 
