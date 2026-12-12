@@ -16,7 +16,29 @@ from scripts import deploy_check as dc
 NOW = datetime(2026, 10, 14, 10, 20, 30)
 
 
+def _set_counts(ents, healthy: int, total: int) -> None:
+    """Set the health sensor to healthy/total with matching required entries."""
+    ents[dc.HEALTH]["state"] = f"{healthy}/{total}"
+    ents[dc.HEALTH]["attributes"] = {
+        "entities": {},
+        "localshift_entities": {
+            f"k{i}": {
+                "entity_id": f"sensor.k{i}",
+                "status": "ok" if i < healthy else "unavailable",
+                "category": "required",
+            }
+            for i in range(total)
+        },
+    }
+
+
 def _dump() -> dict[str, dict]:
+    ents = _dump_without_entries()
+    _set_counts(ents, 68, 68)
+    return ents
+
+
+def _dump_without_entries() -> dict[str, dict]:
     def ent(state, **attrs):
         return {"state": state, "attributes": attrs}
 
@@ -92,7 +114,7 @@ def test_already_unavailable_entity_is_not_new():
 
 def test_health_drop_fails():
     after = _dump()
-    after[dc.HEALTH]["state"] = "67/68"
+    _set_counts(after, 67, 68)
     assert _failed(_run(after=after)) == ["entity health"]
 
 
@@ -100,9 +122,9 @@ def test_deliberate_removal_needs_all_healthy():
     after = _dump()
     del after["sensor.localshift_net_cost"]
     allowed = {"sensor.localshift_net_cost"}
-    after[dc.HEALTH]["state"] = "67/67"
+    _set_counts(after, 67, 67)
     assert _failed(_run(after=after, allow_removed_entities=allowed)) == []
-    after[dc.HEALTH]["state"] = "66/67"
+    _set_counts(after, 66, 67)
     assert _failed(_run(after=after, allow_removed_entities=allowed)) == [
         "entity health"
     ]
@@ -145,8 +167,8 @@ def _detail(checks, name: str) -> str:
 
 def _e4c166f_pair():
     before, after = _dump(), _dump()
-    before[dc.HEALTH]["state"] = "70/70"
-    after[dc.HEALTH]["state"] = "68/68"
+    _set_counts(before, 70, 70)
+    _set_counts(after, 68, 68)
     before[dc.SUMMARY]["attributes"]["config_options"]["pricing_source"] = "amber"
     after[dc.SUMMARY]["attributes"]["config_options"]["pricing_source"] = (
         "amber_express"
@@ -176,6 +198,138 @@ def test_health_0_of_0_after_is_still_not_settled():
     before, after = _e4c166f_pair()
     after[dc.HEALTH]["state"] = "0/0"
     assert "no health tick" in dc.not_settled(before, after)
+
+
+# --- optional entities (#1300) -------------------------------------------------
+# An optional dependency (weather, say) can be down for days. A ship cannot change
+# that, so it must not fail the check; only an entity that got worse can.
+
+
+def _with_entries(ents, entries: dict[str, tuple[str, str]]):
+    """Health sensor from {key: (status, category)}, state counting the ok ones."""
+    ents[dc.HEALTH]["state"] = (
+        f"{sum(s == 'ok' for s, _ in entries.values())}/{len(entries)}"
+    )
+    ents[dc.HEALTH]["attributes"] = {
+        "entities": {
+            k: {"entity_id": f"sensor.{k}", "status": s, "category": c}
+            for k, (s, c) in entries.items()
+        },
+        "localshift_entities": {},
+    }
+    return ents
+
+
+REQ_OK = {"net_cost": ("ok", "required"), "soc": ("ok", "required")}
+
+
+def test_optional_down_before_and_after_passes_and_is_reported():
+    entries = {**REQ_OK, "weather": ("unavailable", "optional")}
+    before = _with_entries(_dump(), entries)
+    after = _with_entries(_dump(), entries)
+    assert dc.not_settled(before, after) is None
+    checks = _run(before=before, after=after)
+    assert _failed(checks) == []
+    assert _detail(checks, "entity health") == (
+        "2/3 -> 2/3; optional, already down before: sensor.weather (unavailable)"
+    )
+
+
+def test_optional_that_newly_breaks_fails():
+    before = _with_entries(_dump(), {**REQ_OK, "weather": ("ok", "optional")})
+    after = _with_entries(_dump(), {**REQ_OK, "weather": ("unavailable", "optional")})
+    checks = _run(before=before, after=after)
+    assert _failed(checks) == ["entity health"]
+    assert "unhealthy: sensor.weather (unavailable)" in _detail(checks, "entity health")
+
+
+def test_optional_down_after_but_absent_before_fails():
+    before = _with_entries(_dump(), REQ_OK)
+    after = _with_entries(_dump(), {**REQ_OK, "weather": ("unavailable", "optional")})
+    assert _failed(_run(before=before, after=after)) == ["entity health"]
+
+
+def test_required_unhealthy_fails_even_when_it_was_down_before():
+    entries = {**REQ_OK, "soc": ("unavailable", "required")}
+    before = _with_entries(_dump(), entries)
+    after = _with_entries(_dump(), entries)
+    checks = _run(before=before, after=after)
+    assert _failed(checks) == ["entity health"]
+    assert "unhealthy: sensor.soc (unavailable)" in _detail(checks, "entity health")
+
+
+def test_required_down_beside_an_already_down_optional_still_fails():
+    before = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", "optional")})
+    after = _with_entries(
+        _dump(),
+        {
+            "net_cost": ("ok", "required"),
+            "soc": ("unavailable", "required"),
+            "w": ("unavailable", "optional"),
+        },
+    )
+    checks = _run(before=before, after=after)
+    assert _failed(checks) == ["entity health"]
+    detail = _detail(checks, "entity health")
+    assert (
+        "unhealthy: sensor.soc" in detail and "already down before: sensor.w" in detail
+    )
+
+
+def test_missing_health_attribute_fails():
+    after = _dump()
+    del after[dc.HEALTH]["attributes"]
+    checks = _run(after=after)
+    assert _failed(checks) == ["entity health"]
+    assert "missing or unreadable" in _detail(checks, "entity health")
+
+
+def test_empty_health_entries_fail():
+    after = _with_entries(_dump(), {})
+    after[dc.HEALTH]["state"] = "68/68"
+    assert _failed(_run(after=after)) == ["entity health"]
+
+
+def test_count_that_disagrees_with_the_entries_fails():
+    # The state claims one entity is down but every entry reads ok (or the
+    # reverse): garbled data is not a pass.
+    after = _dump()
+    after[dc.HEALTH]["state"] = "60/68"
+    checks = _run(after=after)
+    assert _failed(checks) == ["entity health"]
+    assert "disagrees" in _detail(checks, "entity health")
+
+
+def test_entry_without_a_category_counts_as_required():
+    entries = {**REQ_OK, "weather": ("unavailable", "optional")}
+    before = _with_entries(_dump(), entries)
+    after = _with_entries(_dump(), entries)
+    del after[dc.HEALTH]["attributes"]["entities"]["weather"]["category"]
+    assert _failed(_run(before=before, after=after)) == ["entity health"]
+
+
+def test_unknown_since_restart_is_still_not_settled_beside_a_down_optional():
+    before = _with_entries(_dump(), {**REQ_OK, "w": ("unavailable", "optional")})
+    after = _with_entries(
+        _dump(),
+        {
+            "net_cost": ("ok", "required"),
+            "soc": ("unknown", "required"),
+            "w": ("unavailable", "optional"),
+        },
+    )
+    # an optional that is still down does not hide the restart gap
+    assert dc.not_settled(before, after) is None  # w was not ok before: judged
+    before_ok = _with_entries(_dump(), {**REQ_OK, "w": ("ok", "optional")})
+    after_unknown = _with_entries(
+        _dump(),
+        {
+            "net_cost": ("ok", "required"),
+            "soc": ("unknown", "required"),
+            "w": ("ok", "optional"),
+        },
+    )
+    assert "sensor.soc" in dc.not_settled(before_ok, after_unknown)
 
 
 def test_declared_config_change_passes():
