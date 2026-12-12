@@ -27,9 +27,13 @@ below dw_entry_actual_target_pct minus the tolerance. A missing or unparseable
 dw_entry_actual_at (an ISO timestamp with an offset is required) keeps the plain
 comparison.
 
-Entity health passes when every validated entity is healthy ("N/N", N > 0).
-Its total may differ from the before dump: a change can add or drop validated
-entities on purpose, and a lost entity already fails "entities present".
+Entity health judges the health sensor's per-entity entries. Every entry must be
+healthy except an OPTIONAL one (its "category") that was already down, with the
+same status, in the before dump: that is reported, not failed. A new optional
+failure, or any unhealthy required or recommended entry, fails, as does
+unreadable health data. The total may differ from the before dump: a
+change can add or drop validated entities on purpose (#1241), and a lost
+localshift entity already fails "entities present".
 
 Intended config changes. "config_options identical" fails on any option whose
 reported value changed, unless the change is declared in
@@ -186,14 +190,20 @@ def not_settled(before, after) -> str | None:
 
     Until the tick the health sensor reads "0/0"; just after it, entities that
     have not produced a value yet read "unknown". Only an entity that was
-    healthy in the before dump counts, so a real breakage is still judged.
+    healthy in the before dump counts, so a real breakage is still judged. An
+    optional entity already down, unchanged, before the restart is left out (see
+    _excused): it is never going to settle, and must not hide a required
+    entity's restart gap. One that moved category or status is not left out.
     """
     health = _state(after, HEALTH)
     if health == "0/0":
         return "entity health 0/0: no health tick since the restart"
     was_ok = {k for k, e in _health_entries(before).items() if e.get("status") == "ok"}
+    excused = _excused(before, after)
     unhealthy = {
-        k: e for k, e in _health_entries(after).items() if e.get("status") != "ok"
+        k: e
+        for k, e in _health_entries(after).items()
+        if e.get("status") != "ok" and k not in excused
     }
     if unhealthy and all(
         e.get("status") == "unknown" and k in was_ok for k, e in unhealthy.items()
@@ -203,15 +213,72 @@ def not_settled(before, after) -> str | None:
     return None
 
 
-def _fully_healthy(health: str | None) -> bool:
-    """True for "N/N" with N > 0.
+def _excused(before, after) -> set[str]:
+    """Keys of optional entries already down, unchanged, in both dumps.
 
-    The total is not compared with the before dump: a change can add or drop
-    validated entities on purpose, and a lost entity already fails "entities
-    present". "0/0" is no health tick yet, which not_settled() reports first.
+    Excused only when both dumps call the entry optional and it carries the same
+    real (non-ok, non-missing) status before and after. A new entry, a category
+    move or a status change is not excused. Shared by not_settled() and the
+    health judgement so the two cannot drift apart.
+    """
+    was = _health_entries(before)
+    return {
+        k
+        for k, e in _health_entries(after).items()
+        if k in was
+        and e.get("category") == "optional"
+        and was[k].get("category") == "optional"
+        and e.get("status") not in (None, "ok")
+        and was[k].get("status") == e.get("status")
+    }
+
+
+def _health_counts(health: str | None) -> tuple[int, int] | None:
+    """(healthy, total) from an "N/M" health state with M > 0, else None.
+
+    "0/0" is no health tick yet, which not_settled() reports first.
     """
     healthy, sep, total = (health or "").partition("/")
-    return bool(sep) and healthy.isdigit() and healthy == total and int(total) > 0
+    if not (sep and healthy.isdigit() and total.isdigit()) or int(total) == 0:
+        return None
+    return int(healthy), int(total)
+
+
+def _entity_health(before, after) -> tuple[bool, str]:
+    """Judge the entity health sensor of the after dump; (ok, detail).
+
+    Only the health sensor's per-entity entries are trusted. Every entry counts
+    toward the pass except an OPTIONAL one (its "category" attribute) that was
+    already unhealthy, with the same status, in the before dump: nothing a ship
+    does changes a dead optional feed, so it is reported, not failed. An optional
+    entry that was healthy (or absent) before, or whose status changed while down,
+    fails like any other. An entry that disappears is not failed here, by design
+    (#1241). Missing or garbled health data fails: an unreadable gate refuses.
+    """
+    summary = f"{_state(before, HEALTH)} -> {_state(after, HEALTH)}"
+    counts = _health_counts(_state(after, HEALTH))
+    entries = _health_entries(after)
+    if counts is None or not entries:
+        return False, f"{summary} (health data missing or unreadable)"
+    bad = {k: e for k, e in entries.items() if e.get("status") != "ok"}
+    if counts != (len(entries) - len(bad), len(entries)):
+        return False, f"{summary} (count disagrees with the per-entity entries)"
+    excused = _excused(before, after)
+    already_down = {k: e for k, e in bad.items() if k in excused}
+
+    def label(items) -> str:
+        return ", ".join(
+            f"{e.get('entity_id') or k} ({e.get('status')})"
+            for k, e in sorted(items.items())
+        )
+
+    broken = {k: e for k, e in bad.items() if k not in already_down}
+    detail = summary
+    if broken:
+        detail += f"; unhealthy: {label(broken)}"
+    if already_down:
+        detail += f"; optional, already down before: {label(already_down)}"
+    return not broken, detail
 
 
 def check_entities(before, after, allow_removed: set[str]) -> list[Check]:
@@ -221,7 +288,6 @@ def check_entities(before, after, allow_removed: set[str]) -> list[Check]:
         for eid in _localshift(after)
         if _state(after, eid) in UNAVAILABLE and _state(before, eid) not in UNAVAILABLE
     )
-    health_before, health_after = _state(before, HEALTH), _state(after, HEALTH)
     return [
         Check(
             "entities present",
@@ -233,11 +299,7 @@ def check_entities(before, after, allow_removed: set[str]) -> list[Check]:
         Check(
             "none newly unavailable", not newly_dead, ", ".join(newly_dead) or "none"
         ),
-        Check(
-            "entity health",
-            _fully_healthy(health_after),
-            f"{health_before} -> {health_after}",
-        ),
+        Check("entity health", *_entity_health(before, after)),
     ]
 
 
