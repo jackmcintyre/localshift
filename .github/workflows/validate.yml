@@ -21,11 +21,12 @@ jobs:
     # Advisory until the integration passes: the first run (2026-12-13) found
     # a missing `recorder` dependency, `description` keys hassfest rejects in
     # strings.json/en.json, and the config flow living in a package rather
-    # than config_flow.py. Remove this line once hassfest is clean.
-    continue-on-error: true
+    # than config_flow.py. Remove the step's continue-on-error once hassfest
+    # is clean.
     steps:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master
+        continue-on-error: true
 
   hacs:
     runs-on: ubuntu-latest
