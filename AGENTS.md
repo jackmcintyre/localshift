@@ -93,7 +93,7 @@ Use the right tool for the task. SymDex, OpenViking and hass-cli are optional: u
 | `custom_components/localshift/engine/AGENTS.md` | Optimizer changes |
 | `tests/AGENTS.md` | Test patterns |
 | `docs/INDEX.md` | **Primary documentation index (use this first!)** |
-| `docs/AGENTS.md` | Documentation index (legacy, see INDEX.md) |
+| `CONTRIBUTING.md` | Dev setup, CI checks, PR flow |
 | `.agents/rules/tdd-workflow.md` | Detailed TDD guide |
 | `.agents/rules/pr-ci-checks.md` | CI/PR workflow |
 | `.agents/rules/worktrees.md` | Git worktree details |

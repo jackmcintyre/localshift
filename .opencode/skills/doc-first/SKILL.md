@@ -154,7 +154,7 @@ With this skill:
 
 ## Configuration
 
-The skill uses these file mappings (in `docs/AGENTS.md`):
+The skill uses these file mappings (from `docs/INDEX.md`):
 
 ```yaml
 domain_mappings:
@@ -201,6 +201,6 @@ If you explicitly say "skip documentation check" or "I know the constraints", I'
 
 ## See Also
 
-- `docs/AGENTS.md` - Documentation index that maps domains to docs
+- `docs/INDEX.md` - Documentation index that maps domains to docs
 - `AGENTS.md` (root) - Existing rule that optimizer changes must consult PLANNING_MODEL.md
 - `custom_components/localshift/AGENTS.md` - Entity patterns and rules

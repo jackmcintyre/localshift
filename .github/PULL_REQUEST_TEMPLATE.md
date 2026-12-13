@@ -1,19 +1,13 @@
-## Summary
-<!-- Brief description of what this PR does -->
+## What and why
+<!-- What this changes and the problem it solves. -->
 
-## Related Issue
-<!-- Auto-populated from branch name. Replace if incorrect. -->
-Closes #
+Fixes #
 
-## Changes
-<!-- List the key changes in this PR -->
-- 
-
-## Testing
-- [ ] Tested in worktree
-- [ ] CI passes
+## How it was tested
+<!-- Tests added or changed, and anything you checked by hand. -->
 
 ## Checklist
-- [ ] Code follows project conventions
-- [ ] No type errors (`as any`, `@ts-ignore`, etc.)
-- [ ] Tests added/updated for new functionality
+- [ ] `uv run pytest -n 4` passes
+- [ ] `uv run ruff check custom_components/localshift` and `uv run ruff format --check custom_components/localshift` pass
+- [ ] Changes battery behaviour? Replay baseline run, and the PR says which plans moved and why (see CONTRIBUTING.md)
+- [ ] Added or removed an entity? `docs/ENTITY_REFERENCE.md` updated
