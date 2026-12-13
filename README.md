@@ -56,12 +56,20 @@ repository.
 2. In Home Assistant, open **HACS**, then the three-dots menu, then
    **Custom repositories**.
 3. Add `https://github.com/jackmcintyre/localshift` with type **Integration**.
-4. Search HACS for **LocalShift**, download it, and restart Home Assistant.
+4. Search HACS for **LocalShift**, download the latest release, and restart
+   Home Assistant.
+
+Releases are published as tagged GitHub releases, starting at v0.1.0. HACS
+shows an update when a new release is out; download it and restart Home
+Assistant to apply it.
 
 ### Manual
 
-Copy `custom_components/localshift/` into the `custom_components/` folder of
-your Home Assistant configuration, then restart Home Assistant.
+Download the latest release from the
+[releases page](https://github.com/jackmcintyre/localshift/releases), copy its
+`custom_components/localshift/` into the `custom_components/` folder of your
+Home Assistant configuration, then restart Home Assistant. Repeat for each
+new release.
 
 ## Configure
 
@@ -71,7 +79,8 @@ your Home Assistant configuration, then restart Home Assistant.
    - your Teslemetry Powerwall entities (operation mode, backup reserve, state
      of charge, and grid, battery, solar and load power);
    - your pricing source (Amber or Amber Express) and its price entities;
-   - your Solcast forecast entities and, optionally, a notify service.
+   - your Solcast forecast entities and a notify service (required; it must
+     be a `notify.*` service).
 
    Defaults are pre-filled from the standard entity names of those
    integrations; change any that differ in your install.

@@ -16,7 +16,8 @@ This page is the short version of how to get a change in.
 
 ## Dev setup
 
-You need Python 3.13 and [uv](https://docs.astral.sh/uv/). You do not need a
+You need Python 3.13, [uv](https://docs.astral.sh/uv/), and Node.js for the
+`npx pyright` type check. You do not need a
 running Home Assistant, a Powerwall or an Amber account to develop or test:
 the suite runs against mocks and recorded captures.
 
@@ -34,7 +35,9 @@ a branch, and write the failing test first.
 
 ## Run the checks
 
-These are the same commands CI runs. Run them before you push.
+These are the checks CI runs. Run them before you push. CI differs in two
+ways: it runs pytest with `-n auto` on its own runners (keep it at `-n 4` or
+below locally), and it runs the replay baseline below with `--full-diff`.
 
 ```bash
 uv run pytest -n 4                                   # tests; keep -n at 4 or below
@@ -90,15 +93,17 @@ What happens next:
 
 - **CI.** Pull requests run `lint` (ruff, the dead-code gate, bandit,
   interrogate), `test` (pytest with coverage), `Replay baseline`, a duplicate
-  code check and `pyright` (advisory). `lint` and `test` must pass to merge.
-  Docs-only changes skip most of these.
+  code check and `pyright` (advisory). `lint` and `test` must pass to merge,
+  and they run on every pull request, docs-only ones included. The replay
+  and duplicate-code checks skip docs-only changes.
 - **First-time contributors:** GitHub holds the workflows on a fork's first
   pull request until a maintainer approves the run, so your checks may show
   as waiting for a while. That is normal; nothing is wrong with your PR.
 - **Review.** Every merge to `main` needs an approving review from the code
   owner. Pushing new commits dismisses an earlier approval.
 - **After merge.** `main` is what the maintainer runs, so approved changes
-  reach a real battery soon after merge. That is why behaviour changes get the
+  reach a real battery soon after merge. HACS users get them in the next
+  release, which is cut per shipped batch. That is why behaviour changes get the
   extra scrutiny above.
 
 ## Code style
