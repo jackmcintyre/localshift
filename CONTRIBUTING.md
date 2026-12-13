@@ -48,6 +48,9 @@ uv run ruff check custom_components/localshift       # lint
 uv run ruff format --check custom_components/localshift
 uv run ruff check tests --select F811                # no shadowed tests
 uv run python scripts/dead_code_gate.py              # dead-code ratchet
+uv run bandit -r custom_components/localshift -x tests/     # security lint
+uv run interrogate custom_components/localshift --fail-under 50   # docstring coverage
+uv run deptry custom_components/localshift --ignore DEP002,DEP003   # dependency check (advisory)
 npx pyright custom_components/localshift             # type check (advisory)
 ```
 
