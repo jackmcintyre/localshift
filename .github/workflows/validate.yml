@@ -3,7 +3,7 @@ name: Validate
 # HACS and Home Assistant validation (hassfest). Both must pass with no
 # ignores before LocalShift can join the HACS default list
 # (https://hacs.xyz/docs/publish/include/). The `ignore` list below covers the
-# gaps that need repo settings or a brand icon; remove each entry as it is fixed.
+# gaps that need repo settings; remove each entry as it is fixed.
 
 on:
   push:
@@ -35,4 +35,4 @@ jobs:
         uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
         with:
           category: integration
-          ignore: brands description topics
+          ignore: description topics
