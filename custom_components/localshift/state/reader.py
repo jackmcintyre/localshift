@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -37,6 +38,7 @@ from ..const import (
     CONF_WEATHER_ENTITY,
     DEFAULT_COMPARISON_MODE,
     DEFAULT_ENTITY_IDS,
+    DEFAULT_PRICE_SLOT_MINUTES,
     DEFAULT_PRICING_DATA_SOURCE,
 )
 from ..coordinator.data import CoordinatorData
@@ -320,10 +322,11 @@ class StateReader:
     def _calculate_current_day_average_price(
         self, forecast: list, now: datetime
     ) -> float:
-        """Calculate average price from today's forecast slots.
+        """Estimate a price for the hours beyond the supplied forecast.
 
-        Issue #632: Used to compute assumed price for forecast extension.
-        Issue #300: Updated to handle both dict and ForecastSlot types.
+        Average started slots when the feed contains completed intervals.
+        When the feed starts with the current interval (Amber Express), weight
+        the whole feed by duration so a brief spike only counts once (#1311).
 
         Args:
             forecast: List of forecast entries with per_kwh field
@@ -333,23 +336,34 @@ class StateReader:
             Average price in $/kWh, or default of $0.20 if no valid entries
 
         """
-        if not forecast:
-            return 0.20
-
-        prices = []
+        started_prices = []
+        has_history = False
+        weighted_sum = 0.0
+        total_minutes = 0
         for entry in forecast:
             result = self._extract_price_and_time(entry)
             if result is None:
                 continue
             price, start_time = result
+            duration = entry.get("duration", DEFAULT_PRICE_SLOT_MINUTES)
+            if (
+                not math.isfinite(price)
+                or not isinstance(duration, (int, float))
+                or not math.isfinite(duration)
+                or duration <= 0
+            ):
+                continue
+            weighted_sum += price * duration
+            total_minutes += duration
             start_time = self._normalize_tz(start_time, now)
             if start_time <= now:
-                prices.append(price)
+                started_prices.append(price)
+                if start_time + timedelta(minutes=duration) <= now:
+                    has_history = True
 
-        if not prices:
-            return 0.20
-
-        return sum(prices) / len(prices)
+        if has_history:
+            return sum(started_prices) / len(started_prices)
+        return weighted_sum / total_minutes if total_minutes else 0.20
 
     @staticmethod
     def _get_last_entry_timing(
@@ -379,7 +393,7 @@ class StateReader:
                 )
             except (ValueError, TypeError):
                 return None
-            return (last_time, last_entry.get("duration", 30))
+            return (last_time, last_entry.get("duration", DEFAULT_PRICE_SLOT_MINUTES))
 
         return None
 
@@ -394,7 +408,7 @@ class StateReader:
                 return None
             return ForecastSlot(
                 start_time=start_time,
-                duration=entry.get("duration", 30),
+                duration=entry.get("duration", DEFAULT_PRICE_SLOT_MINUTES),
                 per_kwh=entry.get("per_kwh", 0.0),
                 is_spike=entry.get("is_spike", False),
                 source_type=entry.get("source_type", "unknown"),
