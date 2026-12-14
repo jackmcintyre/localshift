@@ -324,9 +324,10 @@ class StateReader:
     ) -> float:
         """Estimate a price for the hours beyond the supplied forecast.
 
-        Average started slots when the feed contains completed intervals.
-        When the feed starts with the current interval (Amber Express), weight
-        the whole feed by duration so a brief spike only counts once (#1311).
+        Duration-weight the valid slots that have not yet ended, so a brief
+        spike only counts for its own length (#1311) and a stale feed whose
+        first slot has just ended does not change the answer (#1329). If no
+        slot is still running or upcoming, weight every valid slot instead.
 
         Args:
             forecast: List of forecast entries with per_kwh field
@@ -336,10 +337,10 @@ class StateReader:
             Average price in $/kWh, or default of $0.20 if no valid entries
 
         """
-        started_prices = []
-        has_history = False
-        weighted_sum = 0.0
-        total_minutes = 0
+        all_sum = 0.0
+        all_minutes = 0.0
+        live_sum = 0.0
+        live_minutes = 0.0
         for entry in forecast:
             result = self._extract_price_and_time(entry)
             if result is None:
@@ -353,17 +354,16 @@ class StateReader:
                 or duration <= 0
             ):
                 continue
-            weighted_sum += price * duration
-            total_minutes += duration
+            all_sum += price * duration
+            all_minutes += duration
             start_time = self._normalize_tz(start_time, now)
-            if start_time <= now:
-                started_prices.append(price)
-                if start_time + timedelta(minutes=duration) <= now:
-                    has_history = True
+            if start_time + timedelta(minutes=duration) > now:
+                live_sum += price * duration
+                live_minutes += duration
 
-        if has_history:
-            return sum(started_prices) / len(started_prices)
-        return weighted_sum / total_minutes if total_minutes else 0.20
+        if live_minutes:
+            return live_sum / live_minutes
+        return all_sum / all_minutes if all_minutes else 0.20
 
     @staticmethod
     def _get_last_entry_timing(
