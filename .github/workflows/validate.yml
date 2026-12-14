@@ -1,0 +1,51 @@
+name: Validate
+
+# HACS and Home Assistant validation (hassfest). Both must pass with no
+# ignores before LocalShift can join the HACS default list
+# (https://hacs.xyz/docs/publish/include/). The `ignore` list below covers the
+# gaps that need repo settings; remove each entry as it is fixed.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-latest
+    # Advisory until the integration passes: the first run (2026-12-13) found
+    # a missing `recorder` dependency, `description` keys hassfest rejects in
+    # strings.json/en.json, and the config flow living in a package rather
+    # than config_flow.py. continue-on-error sits on the step so the check
+    # stays green (a red check, even a non-required one, makes PRs UNSTABLE
+    # and stops merge-approved); the next step puts any failure in the job
+    # summary. #1326 fixes the code and removes continue-on-error.
+    steps:
+      - uses: actions/checkout@v4
+      - id: hassfest
+        uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
+        continue-on-error: true
+      - name: Report advisory hassfest failure
+        if: steps.hassfest.outcome == 'failure'
+        run: |
+          {
+            echo "## hassfest failed (advisory)"
+            echo
+            echo "hassfest reported errors; see the hassfest step log for the list."
+            echo "This check stays green until #1326 makes hassfest blocking."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=hassfest (advisory)::hassfest failed; see the job summary and step log. #1326 makes it blocking."
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: HACS validation
+        uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
+        with:
+          category: integration
+          ignore: description topics

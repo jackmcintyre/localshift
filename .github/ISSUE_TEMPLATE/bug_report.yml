@@ -1,0 +1,42 @@
+name: Bug report
+description: LocalShift did something wrong, or failed to do something
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What LocalShift did, and what you expected it to do instead.
+    validations:
+      required: true
+  - type: textarea
+    id: when
+    attributes:
+      label: When and in what state
+      description: Time of day, battery state of charge, current price, and the mode LocalShift was in. Screenshots of the dashboard help.
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+    validations:
+      required: true
+  - type: input
+    id: ls_version
+    attributes:
+      label: LocalShift version or commit
+      description: The HACS version, or the state of sensor.localshift_build.
+    validations:
+      required: true
+  - type: dropdown
+    id: pricing
+    attributes:
+      label: Pricing source
+      options:
+        - Amber Electric (core integration)
+        - Amber Express
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Lines from Settings > System > Logs filtered for "localshift". Remove anything private first.
+      render: text

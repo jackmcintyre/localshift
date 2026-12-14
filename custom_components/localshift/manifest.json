@@ -4,10 +4,10 @@
   "codeowners": ["@jackmcintyre"],
   "config_flow": true,
   "dependencies": ["solcast_solar"],
-  "documentation": "https://github.com/jackmcintyre/ha-solar-battery-automation",
+  "documentation": "https://github.com/jackmcintyre/localshift",
   "integration_type": "device",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/jackmcintyre/ha-solar-battery-automation/issues",
+  "issue_tracker": "https://github.com/jackmcintyre/localshift/issues",
   "requirements": [],
   "version": "0.1.0"
 }

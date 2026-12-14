@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a change to what LocalShift does
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What costs you money, or what you have to do by hand, today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like LocalShift to do
+  - type: textarea
+    id: scenario
+    attributes:
+      label: An example day
+      description: Prices, solar and battery level on a day where this would have helped. Behaviour changes are checked against recorded days, so a concrete scenario speeds things up.

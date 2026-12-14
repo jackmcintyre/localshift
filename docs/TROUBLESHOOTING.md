@@ -373,7 +373,7 @@ There is no shadow or assist mode to roll back to. To stop LocalShift driving th
 If issues persist after troubleshooting:
 
 1. **Download diagnostics** from Home Assistant
-2. **Check existing issues:** https://github.com/jackmcintyre/ha-solar-battery-automation/issues
+2. **Check existing issues:** https://github.com/jackmcintyre/localshift/issues
 3. **Open a new issue** with:
    - Diagnostics file (redact any sensitive info)
    - Description of the problem

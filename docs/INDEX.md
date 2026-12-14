@@ -220,7 +220,7 @@ score = 0.50 × cost_score
 
 ### Must Read
 - **[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)** — Development patterns
-- **[AGENTS.md](AGENTS.md)** — Reference index (legacy, see note above)
+- **[CONTRIBUTING.md](../CONTRIBUTING.md)** — Dev setup, checks and the PR flow
 
 ### Should Read
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — Config flow placement
@@ -239,7 +239,7 @@ score = 0.50 × cost_score
 
 ### Must Read
 - **[AGENTS.md](../AGENTS.md)** — Root rules (worktree, TDD, coverage)
-- **[docs/AGENTS.md](AGENTS.md)** — This index
+- **[CONTRIBUTING.md](../CONTRIBUTING.md)** — Dev setup, checks and the PR flow
 
 ### Should Read
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — System overview

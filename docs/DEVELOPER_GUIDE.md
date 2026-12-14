@@ -472,7 +472,7 @@ uv run pytest tests/test_optimizer_dp_solve.py -v
 uv run pytest -vvs
 ```
 
-See [tests/AGENTS.md](tests/AGENTS.md) for test patterns.
+See [tests/AGENTS.md](../tests/AGENTS.md) for test patterns.
 
 ## Dead-code ratchet
 
