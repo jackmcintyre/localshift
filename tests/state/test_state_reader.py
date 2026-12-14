@@ -1096,8 +1096,8 @@ class TestCalculateCurrentDayAveragePrice:
 
         assert result == 0.20
 
-    def test_calculate_average_filters_future_slots(self, state_reader):
-        """Test that future slots are excluded from average calculation."""
+    def test_calculate_average_prefers_unended_slots(self, state_reader):
+        """Slots that have already ended are ignored while later ones remain."""
         from datetime import datetime, timedelta
 
         now = datetime(2026, 3, 10, 14, 0)
@@ -1116,7 +1116,76 @@ class TestCalculateCurrentDayAveragePrice:
 
         result = state_reader._calculate_current_day_average_price(forecast, now)
 
-        assert result == 0.10
+        assert result == 0.50
+
+    def test_stale_feed_ignores_ended_spike_slot(self, state_reader):
+        """Slot 0 (5-min spike) ended a minute ago, feed not yet refreshed (#1329)."""
+        start = datetime(2026, 12, 12, 7, 30, 1)
+        now = start + timedelta(minutes=6)
+        forecast = [{"start_time": start, "duration": 5, "per_kwh": 12.0}]
+        t = start + timedelta(minutes=5)
+        while t < start + timedelta(hours=18):
+            forecast.append({"start_time": t, "duration": 30, "per_kwh": 0.25})
+            t += timedelta(minutes=30)
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx(0.25)
+
+    def test_spike_in_running_slot_is_duration_weighted(self, state_reader):
+        """A running 5-minute spike only counts for its own length."""
+        start = datetime(2026, 12, 12, 7, 30, 1)
+        now = start + timedelta(minutes=1)
+        forecast = [{"start_time": start, "duration": 5, "per_kwh": 12.0}]
+        forecast.append({
+            "start_time": start + timedelta(minutes=5),
+            "duration": 595,
+            "per_kwh": 0.25,
+        })
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx((12.0 * 5 + 0.25 * 595) / 600)
+
+    def test_feed_starting_in_the_future_is_weighted(self, state_reader):
+        """No slot has started yet: weight every slot by duration."""
+        now = datetime(2026, 12, 12, 7, 0)
+        forecast = [
+            {"start_time": now + timedelta(minutes=30), "duration": 30, "per_kwh": 1.0},
+            {"start_time": now + timedelta(minutes=60), "duration": 90, "per_kwh": 0.2},
+        ]
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx((1.0 * 30 + 0.2 * 90) / 120)
+
+    def test_base_amber_shape_without_current_interval(self, state_reader):
+        """HA amberelectric forecasts omit the current interval: all upcoming."""
+        now = datetime(2026, 12, 12, 7, 31)
+        forecast = [
+            {
+                "start_time": datetime(2026, 12, 12, 7, 35) + timedelta(minutes=30 * i),
+                "duration": 30,
+                "per_kwh": 0.30,
+            }
+            for i in range(10)
+        ]
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx(0.30)
+
+    def test_all_slots_ended_falls_back_to_all_valid(self, state_reader):
+        """Nothing running or upcoming: weight every valid slot."""
+        now = datetime(2026, 12, 12, 9, 0)
+        forecast = [
+            {"start_time": now - timedelta(hours=2), "duration": 30, "per_kwh": 0.10},
+            {"start_time": now - timedelta(hours=1), "duration": 30, "per_kwh": 0.30},
+        ]
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx(0.20)
 
     def test_average_without_history_uses_legacy_slot_durations(self, state_reader):
         """Legacy entries without a duration represent half an hour."""
