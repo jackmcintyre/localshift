@@ -1118,6 +1118,31 @@ class TestCalculateCurrentDayAveragePrice:
 
         assert result == 0.10
 
+    def test_average_without_history_uses_legacy_slot_durations(self, state_reader):
+        """Legacy entries without a duration represent half an hour."""
+        now = datetime(2026, 3, 10, 14, 0)
+        forecast = [
+            {"start_time": now.isoformat(), "duration": 15, "per_kwh": -0.30},
+            {"start_time": (now + timedelta(minutes=15)).isoformat(), "per_kwh": 0.30},
+        ]
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx(0.10)
+
+    def test_average_without_history_skips_invalid_slots(self, state_reader):
+        """Invalid future slots must not distort the padding price."""
+        now = datetime(2026, 3, 10, 14, 0)
+        forecast = [
+            {"start_time": now, "duration": 30, "per_kwh": 0.15},
+            {"start_time": now + timedelta(minutes=30), "per_kwh": float("nan")},
+            {"start_time": now + timedelta(hours=1), "duration": -5, "per_kwh": 1.0},
+        ]
+
+        result = state_reader._calculate_current_day_average_price(forecast, now)
+
+        assert result == pytest.approx(0.15)
+
     def test_calculate_average_with_missing_price_field(self, state_reader):
         """Test average calculation with missing price field."""
         from datetime import datetime, timedelta
@@ -1457,6 +1482,42 @@ class TestExtendForecastWithAssumedPrices:
 
 class TestForecastExtensionIntegration:
     """Tests for forecast extension in read_all_external_state (Issue #632)."""
+
+    def test_short_feed_uses_duration_weighted_prices_for_padding(
+        self, state_reader, mock_hass, coordinator_data
+    ):
+        """A five-minute spot price must not set the price for six hours (#1311)."""
+        from custom_components.localshift.pricing.types import ForecastSlot
+
+        start = datetime(2026, 12, 12, 7, 30, tzinfo=ZoneInfo("Australia/Sydney"))
+
+        def feed(spot: float, later: float) -> list[ForecastSlot]:
+            slots = [ForecastSlot(start, 5, spot, True, "amber_express")]
+            for i in range(36):
+                time = start + timedelta(minutes=5 + 30 * i)
+                slots.append(ForecastSlot(time, 30, later, False, "amber_express"))
+            return slots
+
+        buy = feed(12.00, 0.25)
+        sell = feed(-1.00, 0.08)
+        mock_hass.states.get.return_value = None
+        state_reader.pricing_provider = MagicMock()
+        state_reader.pricing_provider.read_forecasts.side_effect = [buy, sell]
+        with patch("custom_components.localshift.state.reader.dt_util.now") as now:
+            now.return_value = start + timedelta(minutes=1)
+            state_reader.read_all_external_state(coordinator_data)
+
+        for forecast, original in (
+            (coordinator_data.general_forecast, buy),
+            (coordinator_data.feed_in_forecast, sell),
+        ):
+            assert forecast[: len(original)] == original
+            padded = forecast[len(original) :]
+            assert len(padded) == 12
+            expected = (5 * original[0].per_kwh + 18 * 60 * original[1].per_kwh) / (
+                5 + 18 * 60
+            )
+            assert [slot.per_kwh for slot in padded] == pytest.approx([expected] * 12)
 
     def test_forecast_extended_to_24_hours(
         self, state_reader, mock_hass, coordinator_data
