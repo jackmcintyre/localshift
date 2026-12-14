@@ -1033,10 +1033,12 @@ class StateMachine:
             return
         last = self._readiness_last_attempt
         if last is not None:
-            wait = min(
-                self._MIN_CORRECTION_INTERVAL * 2 ** (self._readiness_failures - 1),
-                timedelta(minutes=READINESS_FALLBACK_RETRY_CAP_MINUTES),
-            )
+            cap = timedelta(minutes=READINESS_FALLBACK_RETRY_CAP_MINUTES)
+            interval = self._MIN_CORRECTION_INTERVAL
+            # Stop doubling before the timedelta multiplication can overflow.
+            max_doublings = (cap // interval).bit_length()
+            doublings = min(self._readiness_failures - 1, max_doublings)
+            wait = min(interval * 2**doublings, cap)
             if now - last < wait:
                 return
         if not self.entity_validator.should_allow_automation(log=False):
