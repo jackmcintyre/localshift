@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 MAX_PERIOD_RECORDS = 1440
+# What the stored forecasts are graded against (Issue #1299): Solcast's median.
+FORECAST_BASIS = "solcast_median"
 BIAS_HALF_LIFE_DAYS = 7.0
 MIN_SOLAR_CORRECTION_SAMPLES = 20
 
@@ -261,6 +263,16 @@ class SolarAccuracyTracker:
                 _LOGGER.debug("No stored solar accuracy data found")
                 return
 
+            # Issue #1299: records written before this marker graded the
+            # confidence-blended forecast, so they under-grade Solcast and
+            # would hold the ceiling low for ~60 days (the record window).
+            # Start the history again rather than carry mis-graded samples.
+            if data.get("forecast_basis") != FORECAST_BASIS:
+                _LOGGER.info(
+                    "Discarding solar accuracy history graded on the blended forecast (#1299)"
+                )
+                return
+
             records_data = data.get("period_records", [])
             for record_data in records_data:
                 try:
@@ -305,6 +317,7 @@ class SolarAccuracyTracker:
 
         try:
             data = {
+                "forecast_basis": FORECAST_BASIS,
                 "period_records": [r.to_dict() for r in self._period_records],
                 "pending_forecasts": [
                     r.to_dict() for r in self._pending_forecasts.values()

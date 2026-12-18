@@ -672,6 +672,7 @@ class TestSolarAccuracyTracker:
         mock_store = MagicMock()
         mock_store.async_load = AsyncMock(
             return_value={
+                "forecast_basis": "solcast_median",
                 "period_records": [
                     {
                         "period_start": "2026-01-15T10:00:00+00:00",
@@ -705,6 +706,60 @@ class TestSolarAccuracyTracker:
         assert tracker._metrics.additive_bias_by_time == {"morning": pytest.approx(0.5)}
 
     @pytest.mark.asyncio
+    async def test_async_load_discards_history_graded_on_blended_forecast(
+        self, tracker, mock_hass
+    ):
+        """Issue #1299: records without the median marker are not carried over."""
+        mock_store = MagicMock()
+        mock_store.async_load = AsyncMock(
+            return_value={
+                "period_records": [
+                    {
+                        "period_start": "2026-01-15T10:00:00+00:00",
+                        "forecast_kwh": 1.0,
+                        "actual_kwh": 2.4,
+                        "weather_condition": "sunny",
+                        "time_of_day": "morning",
+                        "season": "summer",
+                    }
+                ],
+                "pending_forecasts": [
+                    {
+                        "period_start": "2026-01-15T11:00:00+00:00",
+                        "forecast_kwh": 1.0,
+                        "actual_kwh": 0.0,
+                        "weather_condition": "sunny",
+                        "time_of_day": "morning",
+                        "season": "summer",
+                    }
+                ],
+                "metrics": {"sample_count": 1326, "accuracy": 41.4},
+            }
+        )
+        tracker._store = mock_store
+
+        await tracker.async_load()
+
+        assert len(tracker._period_records) == 0
+        assert len(tracker._pending_forecasts) == 0
+        assert tracker._metrics.sample_count == 0
+        assert tracker.accuracy_confidence_ceiling() == 1.0
+
+    @pytest.mark.asyncio
+    async def test_async_save_writes_forecast_basis(self, tracker, mock_hass):
+        """Saved data carries the marker that lets the next load keep it."""
+        mock_store = MagicMock()
+        mock_store.async_save = AsyncMock()
+        tracker._store = mock_store
+        tracker._save_pending = True
+
+        await tracker.async_save()
+
+        assert mock_store.async_save.call_args.args[0]["forecast_basis"] == (
+            "solcast_median"
+        )
+
+    @pytest.mark.asyncio
     async def test_async_load_with_bad_record(self, tracker, mock_hass, caplog):
         """Test async_load handles corrupted records gracefully."""
         import logging
@@ -712,6 +767,7 @@ class TestSolarAccuracyTracker:
         mock_store = MagicMock()
         mock_store.async_load = AsyncMock(
             return_value={
+                "forecast_basis": "solcast_median",
                 "period_records": [
                     {"invalid": "data"},  # This will cause an error
                 ],

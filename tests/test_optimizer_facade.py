@@ -396,6 +396,61 @@ def test_record_forecasts_for_slots_passes_boost_flag():
     )
 
 
+def test_perfect_median_grades_near_100_at_low_confidence():
+    """Issue #1299: the slot carries the P10-blended forecast at low confidence,
+    but the tracker is graded on Solcast's median, so a perfect median reads as
+    ~100% accurate instead of as a (1 - c)(1 - P10/median) under-forecast."""
+    from unittest.mock import patch
+
+    from custom_components.localshift.forecast import solar_accuracy as sa
+    from custom_components.localshift.forecast.solar import (
+        get_solar_for_slot_by_interval,
+    )
+
+    with patch.object(sa, "Store", MagicMock()):
+        tracker = sa.SolarAccuracyTracker(MagicMock(), "t")
+    facade = OptimizerFacade(slot_builder_cls=_StubSlotBuilder)
+    facade.set_solar_accuracy_tracker(tracker)
+
+    low_confidence = 0.3
+    first = datetime(2026, 1, 15, 0, 0, tzinfo=UTC)
+    solcast, slots, actuals = [], [], {}
+    for n in range(30):  # 30 half-hour periods
+        start = first + timedelta(minutes=30 * n)
+        solcast.append(
+            {"period_start": start, "pv_estimate": 4.0, "pv_estimate10": 1.0}
+        )
+        blended = get_solar_for_slot_by_interval(
+            [solcast[-1]], start, 30, low_confidence
+        )
+        assert blended < 2.0  # the blend really is below the median (2.0 kWh)
+        slots.append(
+            SimpleNamespace(
+                solar_kwh=blended,
+                timestamp_iso=start.isoformat(),
+                slot_interval_minutes=30,
+            )
+        )
+        actuals[start] = 2.0  # Solcast's median is exactly right
+
+    facade._record_forecasts_for_slots(slots, "sunny", all_solcast=solcast)
+    for start, actual in actuals.items():
+        tracker.backfill_actual(start, actual)
+
+    assert tracker.metrics.sample_count == 30
+    assert tracker.metrics.accuracy == pytest.approx(100.0)
+    assert tracker.accuracy_confidence_ceiling() == 1.0
+
+    # What grading the blend would have read: well below the 85% needed.
+    with patch.object(sa, "Store", MagicMock()):
+        old = sa.SolarAccuracyTracker(MagicMock(), "old")
+    for slot in slots:
+        start = datetime.fromisoformat(slot.timestamp_iso)
+        old.record_forecast(start, slot.solar_kwh, "sunny")
+        old.backfill_actual(start, 2.0)
+    assert old.metrics.accuracy < 70.0
+
+
 def test_record_forecasts_for_slots_captures_p10_energy():
     """Issue #916: with all_solcast provided, each recorded slot also carries
     the pure-P10 energy (confidence=0.0 blend) so the tracker can learn the
