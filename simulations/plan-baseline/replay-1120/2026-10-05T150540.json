@@ -386,7 +386,7 @@
   "live_like": {
    "commanded_mode": "self_consumption",
    "coverage": {
-    "confidence_ceiling_today": 0.754514,
+    "confidence_ceiling_today": 0.772529,
     "confidence_ceiling_tomorrow": null,
     "day_type": "weekday",
     "load_slots": {
@@ -397,7 +397,7 @@
     },
     "load_slots_on_ceiling": 0,
     "solar_absent_confidence": 0.3,
-    "solar_accuracy": 0.727257,
+    "solar_accuracy": 0.85213,
     "solar_bias_slots": 17,
     "solar_samples": 358,
     "weather": "sunny"

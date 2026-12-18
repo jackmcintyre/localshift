@@ -655,6 +655,21 @@ class TestSolarAccuracyTracker:
         corrected = tracker.apply_bias_correction(0.2, "morning", "sunny", "summer")
         assert corrected == pytest.approx(0.1, rel=0.1)
 
+    def test_accuracy_is_energy_weighted(self, tracker):
+        """Issue #1299: a tiny dawn actual does not dominate the error."""
+        base = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
+        for n in range(20):  # 20 exact midday periods, 2 kWh each
+            ts = base + timedelta(minutes=30 * n)
+            tracker.record_forecast(ts, 2.0, "sunny")
+            tracker.backfill_actual(ts, 2.0)
+        dawn = base + timedelta(hours=12)
+        tracker.record_forecast(dawn, 0.3, "sunny")
+        tracker.backfill_actual(dawn, 0.02)  # 1400% over per-period
+
+        # |0.3 - 0.02| / (40 + 0.02) = 0.7% of the energy, not a 1400% outlier.
+        assert tracker.metrics.mape == pytest.approx(0.28 / 40.02 * 100)
+        assert tracker.metrics.accuracy > 99.0
+
     @pytest.mark.asyncio
     async def test_async_load_no_data(self, tracker, mock_hass):
         """Test async_load with no stored data."""

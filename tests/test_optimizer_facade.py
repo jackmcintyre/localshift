@@ -396,10 +396,12 @@ def test_record_forecasts_for_slots_passes_boost_flag():
     )
 
 
-def test_perfect_median_grades_near_100_at_low_confidence():
+def test_median_grades_higher_than_blend_on_realistic_spread():
     """Issue #1299: the slot carries the P10-blended forecast at low confidence,
-    but the tracker is graded on Solcast's median, so a perfect median reads as
-    ~100% accurate instead of as a (1 - c)(1 - P10/median) under-forecast."""
+    but the tracker is graded on Solcast's median, so an honest median reads
+    well above the blend. The mix includes dawn/dusk periods whose small
+    actuals would make a per-period percentage meaningless: the metric is
+    energy-weighted, so they carry their share of the energy only."""
     from unittest.mock import patch
 
     from custom_components.localshift.forecast import solar_accuracy as sa
@@ -407,48 +409,55 @@ def test_perfect_median_grades_near_100_at_low_confidence():
         get_solar_for_slot_by_interval,
     )
 
-    with patch.object(sa, "Store", MagicMock()):
-        tracker = sa.SolarAccuracyTracker(MagicMock(), "t")
-    facade = OptimizerFacade(slot_builder_cls=_StubSlotBuilder)
-    facade.set_solar_accuracy_tracker(tracker)
+    def make(name):
+        with patch.object(sa, "Store", MagicMock()):
+            return sa.SolarAccuracyTracker(MagicMock(), name)
 
     low_confidence = 0.3
     first = datetime(2026, 1, 15, 0, 0, tzinfo=UTC)
     solcast, slots, actuals = [], [], {}
-    for n in range(30):  # 30 half-hour periods
+    for n in range(30):  # 20 midday periods, 10 dawn/dusk periods
         start = first + timedelta(minutes=30 * n)
+        midday = n % 3 != 0
+        median = 2.0 if midday else 0.3
         solcast.append(
-            {"period_start": start, "pv_estimate": 4.0, "pv_estimate10": 1.0}
+            {
+                "period_start": start,
+                "pv_estimate": median * 2,  # kW over the half hour
+                "pv_estimate10": median * 2 * 0.25,
+            }
         )
-        blended = get_solar_for_slot_by_interval(
-            [solcast[-1]], start, 30, low_confidence
-        )
-        assert blended < 2.0  # the blend really is below the median (2.0 kWh)
         slots.append(
             SimpleNamespace(
-                solar_kwh=blended,
+                solar_kwh=get_solar_for_slot_by_interval(
+                    [solcast[-1]], start, 30, low_confidence
+                ),
                 timestamp_iso=start.isoformat(),
                 slot_interval_minutes=30,
             )
         )
-        actuals[start] = 2.0  # Solcast's median is exactly right
+        # Midday is +-10% of the median; dawn/dusk comes in far under it.
+        actuals[start] = median * (0.9 if n % 2 else 1.1) if midday else 0.05
 
+    graded_on_median = make("median")
+    facade = OptimizerFacade(slot_builder_cls=_StubSlotBuilder)
+    facade.set_solar_accuracy_tracker(graded_on_median)
     facade._record_forecasts_for_slots(slots, "sunny", all_solcast=solcast)
-    for start, actual in actuals.items():
-        tracker.backfill_actual(start, actual)
 
-    assert tracker.metrics.sample_count == 30
-    assert tracker.metrics.accuracy == pytest.approx(100.0)
-    assert tracker.accuracy_confidence_ceiling() == 1.0
-
-    # What grading the blend would have read: well below the 85% needed.
-    with patch.object(sa, "Store", MagicMock()):
-        old = sa.SolarAccuracyTracker(MagicMock(), "old")
+    graded_on_blend = make("blend")
     for slot in slots:
-        start = datetime.fromisoformat(slot.timestamp_iso)
-        old.record_forecast(start, slot.solar_kwh, "sunny")
-        old.backfill_actual(start, 2.0)
-    assert old.metrics.accuracy < 70.0
+        graded_on_blend.record_forecast(
+            datetime.fromisoformat(slot.timestamp_iso), slot.solar_kwh, "sunny"
+        )
+    for start, actual in actuals.items():
+        graded_on_median.backfill_actual(start, actual)
+        graded_on_blend.backfill_actual(start, actual)
+
+    assert graded_on_median.metrics.sample_count == 30
+    assert graded_on_median.metrics.accuracy > 80.0
+    assert graded_on_blend.metrics.accuracy < 60.0
+    assert graded_on_median.accuracy_confidence_ceiling() > 0.9
+    assert graded_on_blend.accuracy_confidence_ceiling() == pytest.approx(0.3)
 
 
 def test_record_forecasts_for_slots_captures_p10_energy():

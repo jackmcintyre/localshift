@@ -362,7 +362,7 @@
   "live_like": {
    "commanded_mode": "self_consumption",
    "coverage": {
-    "confidence_ceiling_today": 0.754514,
+    "confidence_ceiling_today": 0.758088,
     "confidence_ceiling_tomorrow": null,
     "day_type": "weekday",
     "load_slots": {
@@ -373,7 +373,7 @@
     },
     "load_slots_on_ceiling": 0,
     "solar_absent_confidence": 0.3,
-    "solar_accuracy": 0.727257,
+    "solar_accuracy": 0.85213,
     "solar_bias_slots": 22,
     "solar_samples": 358,
     "weather": "cloudy"
@@ -423,14 +423,14 @@
      "SOLAR_SURPLUS_CAPTURE": 10,
      "TARGET_SHORTFALL_RISK": 3
     },
-    "states_explored": 3374,
+    "states_explored": 3204,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 43
    },
    "slot0_action": "hold",
    "summary": {
-    "accuracy_discount_factor": 0.73,
+    "accuracy_discount_factor": 0.85,
     "dw_entry_actual_at": null,
     "dw_entry_actual_date": null,
     "dw_entry_actual_shortfall_pct": null,
@@ -440,7 +440,7 @@
     "enabled": true,
     "error_message": null,
     "export_floor_pct": 5.0,
-    "forecast_accuracy": 0.727257,
+    "forecast_accuracy": 0.85213,
     "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
      "normalization": "none",
@@ -526,7 +526,7 @@
     ["2026-09-07T11:00:00+10:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 45.58, 0.0, 0.0, 1.164, 1.026, 0.0752, -0.0016, 5.0],
     ["2026-09-07T11:30:00+10:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 48.6, 0.0, 0.0, 1.469, 1.026, 0.0761, -0.0009, 5.0],
     ["2026-09-07T12:00:00+10:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 48.88, 0.0, 0.0, 0.909, 0.868, 0.0771, 0.0001, 5.0],
-    ["2026-09-07T12:30:00+10:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 51.48, 0.0, 0.0, 1.249, 0.868, 0.0777, 0.0005, 5.0],
+    ["2026-09-07T12:30:00+10:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 51.48, 0.0, 0.0, 1.25, 0.868, 0.0777, 0.0005, 5.0],
     ["2026-09-07T13:00:00+10:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 60.38, 0.0, 0.0, 1.527, 0.221, 0.0776, 0.0005, 5.0],
     ["2026-09-07T13:30:00+10:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 77.92, 1.65, 0.0, 1.144, 0.221, 0.0769, -0.0002, 5.0],
     ["2026-09-07T14:00:00+10:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 93.86, 1.65, 0.0, 0.92, 0.231, 0.0771, 0.0, 5.0],

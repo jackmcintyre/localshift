@@ -388,7 +388,7 @@
   "live_like": {
    "commanded_mode": "self_consumption",
    "coverage": {
-    "confidence_ceiling_today": 0.816789,
+    "confidence_ceiling_today": 0.821377,
     "confidence_ceiling_tomorrow": null,
     "day_type": "weekday",
     "load_slots": {
@@ -399,7 +399,7 @@
     },
     "load_slots_on_ceiling": 4,
     "solar_absent_confidence": 0.3,
-    "solar_accuracy": 0.758395,
+    "solar_accuracy": 0.856553,
     "solar_bias_slots": 13,
     "solar_samples": 360,
     "weather": "rainy"
@@ -456,7 +456,7 @@
    },
    "slot0_action": "hold",
    "summary": {
-    "accuracy_discount_factor": 0.76,
+    "accuracy_discount_factor": 0.86,
     "dw_entry_actual_at": null,
     "dw_entry_actual_date": null,
     "dw_entry_actual_shortfall_pct": null,
@@ -466,7 +466,7 @@
     "enabled": true,
     "error_message": null,
     "export_floor_pct": 5.0,
-    "forecast_accuracy": 0.758395,
+    "forecast_accuracy": 0.856553,
     "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
      "normalization": "none",

@@ -459,13 +459,16 @@ class SolarAccuracyTracker:
             r.additive_bias for r in records
         ) / len(records)
 
-        mape_sum = 0.0
-        mape_count = 0
+        # Issue #1299: energy-weighted error, sum|f - a| / sum a. A per-period
+        # percentage divides by each period's actual, so small dawn, dusk and
+        # cloudy actuals dominate it (an unbiased median read 107% "MAPE").
+        error_kwh = 0.0
+        actual_kwh = 0.0
         for r in records:
             if r.actual_kwh > 0.01:
-                mape_sum += abs(r.forecast_kwh - r.actual_kwh) / r.actual_kwh * 100
-                mape_count += 1
-        self._metrics.mape = mape_sum / mape_count if mape_count > 0 else 0.0
+                error_kwh += abs(r.forecast_kwh - r.actual_kwh)
+                actual_kwh += r.actual_kwh
+        self._metrics.mape = 100 * error_kwh / actual_kwh if actual_kwh > 0 else 0.0
         self._metrics.accuracy = max(0.0, 100.0 - self._metrics.mape)
 
         by_time: dict[str, list[float]] = defaultdict(list)

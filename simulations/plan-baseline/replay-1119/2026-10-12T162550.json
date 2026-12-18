@@ -395,7 +395,7 @@
     },
     "load_slots_on_ceiling": 0,
     "solar_absent_confidence": 0.3,
-    "solar_accuracy": 0.743663,
+    "solar_accuracy": 0.845001,
     "solar_bias_slots": 9,
     "solar_samples": 360,
     "weather": "sunny"
@@ -453,7 +453,7 @@
    },
    "slot0_action": "hold",
    "summary": {
-    "accuracy_discount_factor": 0.74,
+    "accuracy_discount_factor": 0.85,
     "dw_entry_actual_at": null,
     "dw_entry_actual_date": null,
     "dw_entry_actual_shortfall_pct": null,
@@ -463,7 +463,7 @@
     "enabled": true,
     "error_message": null,
     "export_floor_pct": 42.1,
-    "forecast_accuracy": 0.743663,
+    "forecast_accuracy": 0.845001,
     "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
      "normalization": "none",
