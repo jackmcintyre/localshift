@@ -1377,8 +1377,14 @@ class TestDailyProfileCacheLifecycle:
         assert result["daily_counts"] == {}
 
     @pytest.mark.asyncio
-    async def test_daily_profiles_populated_on_fetch(self, history_fetcher):
+    async def test_daily_profiles_populated_on_fetch(
+        self, history_fetcher, monkeypatch
+    ):
         """A fresh fetch stores daily_avg/daily_counts, retrievable via get_daily_profiles."""
+        monkeypatch.setattr(
+            "custom_components.localshift.forecast.history.LOAD_DAY_BUCKETS_ENABLED",
+            True,
+        )
         history_fetcher._historical_load_cache_date = "2020-01-01"
 
         mock_result = {
@@ -1501,7 +1507,7 @@ class TestAwayMasking:
         assert result["combined_avg"][8] == 1.0
         assert result["combined_counts"][8] == 2
 
-    def test_away_rows_dropped_counts_fall_by_exactly_two(self, history_fetcher, buckets_on):
+    def test_away_rows_dropped_counts_fall_by_exactly_two(self, history_fetcher):
         """Two away rows at the same hour are dropped; the average becomes home-only."""
         # Mon-Fri (all weekdays) at 08:00 UTC (this test env's default tz is UTC, so as_local is a no-op).
         rows = [
@@ -2131,15 +2137,6 @@ class TestAwayProfile:
         assert profiles.away_counts[20] == 1
 
 
-@pytest.fixture
-def buckets_on(monkeypatch):
-    """Re-enable the day-of-week buckets (off by default since #1331)."""
-    monkeypatch.setattr(
-        "custom_components.localshift.forecast.history.LOAD_DAY_BUCKETS_ENABLED",
-        True,
-    )
-
-
 class TestRecencyWeighting:
     """Issue #1331: recency-weighted hourly profiles."""
 
@@ -2187,7 +2184,7 @@ class TestRecencyWeighting:
         assert value > flat_mean * 1.4
 
     def test_bucket_averages_are_weighted_and_counts_stay_full_window(
-        self, history_fetcher, local_tz, buckets_on
+        self, history_fetcher, local_tz
     ):
         """Day, weekday and weekend averages share the weights; counts do not."""
         # Fridays at 12:00 UTC: 18, 11, 4 Dec and 27 Nov. Local Sydney 23:00.
@@ -2211,9 +2208,7 @@ class TestRecencyWeighting:
         assert result["daily_avg"][5] == {9: pytest.approx(2.0)}
         assert result["weekend_avg"] == {9: pytest.approx(2.0)}
 
-    def test_profile_source_follows_full_window_counts(
-        self, history_fetcher, buckets_on
-    ):
+    def test_profile_source_follows_full_window_counts(self, history_fetcher):
         """profile_source is decided from the same counts the buckets report."""
         newest = datetime(2026, 12, 18, 12, tzinfo=UTC)
         rows = [
@@ -2231,7 +2226,7 @@ class TestRecencyWeighting:
         result = history_fetcher._compute_historical_profiles(rows, UTC)
         assert next(iter(result["combined_avg"].values())) == pytest.approx(1.0)
 
-    def test_weighted_bucket_still_wins_in_resolver(self, history_fetcher, buckets_on):
+    def test_weighted_bucket_still_wins_in_resolver(self, history_fetcher):
         """Re-enabled, a bucket with its own weekday/weekend shape still wins."""
         from custom_components.localshift.forecast.load import (
             LoadForecaster,
@@ -2280,17 +2275,36 @@ class TestRecencyWeighting:
         )
         assert result["combined_avg"] == {}
 
-    def test_day_buckets_report_no_samples_by_default(self, history_fetcher):
-        """Disabled (#1331): bucket counts are empty so no bucket qualifies."""
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("enabled", [False, True])
+    async def test_served_buckets_follow_the_switch(
+        self, history_fetcher, monkeypatch, enabled
+    ):
+        """Disabled (#1331): no buckets are served and the source says combined."""
+        monkeypatch.setattr(
+            "custom_components.localshift.forecast.history.LOAD_DAY_BUCKETS_ENABLED",
+            enabled,
+        )
         newest = datetime(2026, 12, 18, 12, tzinfo=UTC)
         rows = [
             {"start": newest - timedelta(days=d, hours=h), "mean": 1.0}
             for d in range(28)
             for h in range(24)
         ]
-        result = history_fetcher._compute_historical_profiles(rows, UTC)
-        assert result["daily_counts"] == {}
-        assert result["weekday_counts"] == {}
-        assert result["weekend_counts"] == {}
-        assert result["profile_source"] == "weekday_weekend"
-        assert result["combined_counts"]
+        computed = history_fetcher._compute_historical_profiles(rows, UTC)
+        assert computed["profile_source"] == "weekday_weekend"  # always truthful
+        history_fetcher._historical_load_cache_date = "2020-01-01"
+        with patch("homeassistant.components.recorder.get_instance") as get_instance:
+            recorder = MagicMock()
+            recorder.async_add_executor_job = AsyncMock(return_value=computed)
+            get_instance.return_value = recorder
+            await history_fetcher.async_get_historical_hourly_averages("sensor.test")
+
+        assert history_fetcher.get_profile_source() == (
+            "weekday_weekend" if enabled else "combined_fallback"
+        )
+        weekday_avg, weekday_counts = history_fetcher.get_weekday_profile()
+        daily_avg, daily_counts = history_fetcher.get_daily_profiles()
+        assert bool(weekday_avg) is enabled and bool(weekday_counts) is enabled
+        assert bool(daily_avg) is enabled and bool(daily_counts) is enabled
+        assert history_fetcher.get_cached_hourly_averages()

@@ -230,6 +230,14 @@ class HistoryFetcher:
             self._historical_load_sample_counts = sample_counts
             self._historical_load_source = "statistics"
 
+            if not LOAD_DAY_BUCKETS_ENABLED:
+                # Issue #1331: the forecast uses the recency-weighted combined
+                # profile only, so serve no day-of-week/weekday/weekend
+                # buckets and say so (see LOAD_DAY_BUCKETS_ENABLED).
+                weekday_avg, weekend_avg, daily_avg = {}, {}, {}
+                weekday_counts, weekend_counts, daily_counts = {}, {}, {}
+                profile_source = "combined_fallback"
+
             # Store day-of-week profiles
             self._weekday_hourly_avg_kw = weekday_avg
             self._weekend_hourly_avg_kw = weekend_avg
@@ -533,13 +541,6 @@ class HistoryFetcher:
             rows, combined_avg, daily_avg, weekday_avg, weekend_avg
         )
 
-        if not LOAD_DAY_BUCKETS_ENABLED:
-            # Issue #1331: report no bucket samples, so the resolver in
-            # LoadForecaster never qualifies a bucket and the weighted
-            # combined profile drives the forecast. profile_source above was
-            # decided from the real counts and is unaffected.
-            daily_counts, weekday_counts, weekend_counts = {}, {}, {}
-
         return {
             "combined_avg": combined_avg,
             "combined_counts": combined_counts,
@@ -576,7 +577,8 @@ class HistoryFetcher:
         Each sample counts 0.5 ** (age / LOAD_RECENCY_HALF_LIFE_DAYS), age
         measured from the newest row. Sample counts are untouched, so the
         MIN_SAMPLES thresholds still gate each bucket on the full window.
-        Hours with no parseable sample keep their input value.
+        With no parseable sample the input profiles are returned unchanged;
+        otherwise they are rebuilt from the samples that parsed.
         """
         # (day_of_week, hour) -> [sum(weight * kw), sum(weight)]
         acc: dict[tuple[int, int], list[float]] = {}
