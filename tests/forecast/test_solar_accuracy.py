@@ -8,6 +8,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.localshift.forecast.solar_accuracy import (
     BIAS_HALF_LIFE_DAYS,
+    DORMANT_CONFIDENCE_CEILING,
     MAX_PERIOD_RECORDS,
     SolarAccuracyTracker,
     SolarBiasMetrics,
@@ -758,7 +759,7 @@ class TestSolarAccuracyTracker:
         assert len(tracker._period_records) == 0
         assert len(tracker._pending_forecasts) == 0
         assert tracker._metrics.sample_count == 0
-        assert tracker.accuracy_confidence_ceiling() == 1.0
+        assert tracker.accuracy_confidence_ceiling() == DORMANT_CONFIDENCE_CEILING
 
     @pytest.mark.asyncio
     async def test_async_save_writes_forecast_basis(self, tracker, mock_hass):
@@ -1452,12 +1453,18 @@ class TestAccuracyConfidenceCeiling:
         return SolarAccuracyTracker(mock_hass, "test_entry")
 
     def test_accuracy_ceiling_dormant_below_sample_threshold(self, tracker):
-        """Returns 1.0 (no cap) when fewer than MIN_SOLAR_CORRECTION_SAMPLES records exist."""
+        """Fewer than MIN_SOLAR_CORRECTION_SAMPLES records: conservative constant, not 1.0."""
         # tracker fixture starts empty → 0 samples
-        assert tracker.accuracy_confidence_ceiling() == pytest.approx(1.0)
-        assert tracker.accuracy_confidence_ceiling(low=0.2, high=0.9) == pytest.approx(
-            1.0
+        assert tracker.accuracy_confidence_ceiling() == pytest.approx(
+            DORMANT_CONFIDENCE_CEILING
         )
+        # A lower caller cap still wins.
+        assert tracker.accuracy_confidence_ceiling(low=0.2, high=0.5) == pytest.approx(
+            0.5
+        )
+        # Leaves dormancy once enough samples exist.
+        _fill_tracker_with_bias(tracker, forecast=1.0, actual=1.0, count=20)
+        assert tracker.accuracy_confidence_ceiling() == pytest.approx(1.0)
 
     def test_accuracy_ceiling_low_when_poor_accuracy(self, tracker):
         """Returns 'low' param when accuracy is ≤ 50%."""

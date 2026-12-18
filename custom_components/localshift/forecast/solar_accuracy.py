@@ -26,6 +26,11 @@ _LOGGER = logging.getLogger(__name__)
 MAX_PERIOD_RECORDS = 1440
 # What the stored forecasts are graded against (Issue #1299): Solcast's median.
 FORECAST_BASIS = "solcast_median"
+# Confidence ceiling while the tracker has too few samples to grade Solcast
+# (after the #1299 reset, and on a fresh install): the raw median runs about
+# 1.15x actual in summer, which under-charges going into the demand window, so
+# stay conservative. Close to the ~0.74 a typical energy-weighted accuracy gives.
+DORMANT_CONFIDENCE_CEILING = 0.7
 BIAS_HALF_LIFE_DAYS = 7.0
 MIN_SOLAR_CORRECTION_SAMPLES = 20
 
@@ -640,12 +645,13 @@ class SolarAccuracyTracker:
     def accuracy_confidence_ceiling(self, low: float = 0.3, high: float = 1.0) -> float:
         """Return a confidence ceiling derived from realized forecast accuracy.
 
-        Returns 1.0 (no cap) when insufficient samples exist (dormant until
-        MIN_SOLAR_CORRECTION_SAMPLES = 20 periods are recorded).
+        Returns DORMANT_CONFIDENCE_CEILING (capped at ``high``) while
+        insufficient samples exist (until MIN_SOLAR_CORRECTION_SAMPLES = 20
+        periods are recorded).
         Once active, maps accuracy% to a ceiling: <=50% → low, linear to 1.0 at >=85%.
         """
         if not self.has_sufficient_samples():
-            return 1.0
+            return min(high, DORMANT_CONFIDENCE_CEILING)
         accuracy = self._metrics.accuracy  # 0-100 scale
         if accuracy <= 50.0:
             return low

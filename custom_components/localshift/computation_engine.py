@@ -276,7 +276,7 @@ class ComputationEngine:
             )
         )
 
-        # Accuracy ceiling from tracker (dormant today: returns 1.0 when < 20 samples)
+        # Accuracy ceiling from tracker (a conservative constant while < 20 samples)
         tracker = getattr(self._optimizer_facade, "_solar_accuracy_tracker", None)
         accuracy_ceiling = (
             tracker.accuracy_confidence_ceiling(low=ceiling)
