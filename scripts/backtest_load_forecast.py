@@ -33,10 +33,12 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from homeassistant.util import dt as dt_util  # noqa: E402
+
 from custom_components.localshift.const import (  # noqa: E402
-    CONF_LOAD_HALF_LIFE_DAYS,
     HISTORY_WINDOW_DAYS,
 )
+from custom_components.localshift.forecast import history  # noqa: E402
 from custom_components.localshift.forecast.history import HistoryFetcher  # noqa: E402
 from custom_components.localshift.forecast.load import (  # noqa: E402
     LoadForecaster,
@@ -76,9 +78,8 @@ def forecast_day(
     day: date,
     hourly: dict[datetime, float],
     tz: ZoneInfo,
-    half_life: float | None = None,
-) -> float | None:
-    """Sum of the 24 forecast hours for ``day`` from the preceding window."""
+) -> list[float] | None:
+    """The 24 hourly forecast kW for ``day`` from the preceding window."""
     midnight = datetime.combine(day, time(0), tz)
     start = midnight - timedelta(days=HISTORY_WINDOW_DAYS)
     rows = [
@@ -89,7 +90,7 @@ def forecast_day(
     if not rows:
         return None
     entry = MagicMock()
-    entry.options = {} if half_life is None else {CONF_LOAD_HALF_LIFE_DAYS: half_life}
+    entry.options = {}
     hass = MagicMock()
     hass.config.time_zone = str(tz)
     result = HistoryFetcher(hass, entry)._compute_historical_profiles(rows, tz)
@@ -104,12 +105,12 @@ def forecast_day(
             weekend_counts=result["weekend_counts"],
         )
     )
-    return sum(
+    return [
         forecaster.estimate_hourly_consumption_kw(
             result["combined_avg"], hour, None, 0.0, day_of_week=day.weekday()
         )[0]
         for hour in range(24)
-    )
+    ]
 
 
 def evaluate(
@@ -117,27 +118,32 @@ def evaluate(
     hourly: dict[datetime, float],
     tz: ZoneInfo,
     verbose: bool,
-    half_life: float | None = None,
-) -> tuple[float, float, int]:
-    """Return (forecast/actual ratio, mean abs daily error %, days used)."""
-    actual_total = forecast_total = 0.0
+) -> tuple[float, float, float, int]:
+    """Return (forecast/actual ratio, daily error %, hourly shape error %, days)."""
+    actual_total = forecast_total = shape_abs = 0.0
     errors: list[float] = []
     for day in days:
         hours = [hourly.get(datetime.combine(day, time(h), tz)) for h in range(24)]
         if None in hours:
             continue
-        actual = sum(hours)  # type: ignore[arg-type]
-        forecast = forecast_day(day, hourly, tz, half_life)
-        if forecast is None:
+        forecast_hours = forecast_day(day, hourly, tz)
+        if forecast_hours is None:
             continue
+        actual, forecast = sum(hours), sum(forecast_hours)  # type: ignore[arg-type]
         actual_total += actual
         forecast_total += forecast
+        shape_abs += sum(abs(f - a) for f, a in zip(forecast_hours, hours, strict=True))  # type: ignore[operator]
         errors.append(abs(forecast - actual) / actual)
         if verbose:
             print(f"  {day} {actual:6.1f} {forecast:6.1f} {forecast / actual:5.2f}")
     if not errors:
-        return 0.0, 0.0, 0
-    return forecast_total / actual_total, 100 * sum(errors) / len(errors), len(errors)
+        return 0.0, 0.0, 0.0, 0
+    return (
+        forecast_total / actual_total,
+        100 * sum(errors) / len(errors),
+        100 * shape_abs / actual_total,
+        len(errors),
+    )
 
 
 def span(a: str, b: str) -> list[date]:
@@ -158,25 +164,30 @@ def main() -> int:
     args = ap.parse_args()
 
     tz = ZoneInfo(args.tz)
+    dt_util.set_default_time_zone(tz)  # hours and weekdays are local
+    if args.half_life:
+        history.LOAD_RECENCY_HALF_LIFE_DAYS = args.half_life
     hourly = hourly_means(args.history, tz)
     stretches = {"hot": span(*args.hot), "mild": span(*args.mild)}
     ratios: dict[str, dict[str, float]] = {}
     for label in ("baseline", "new"):
         if label == "baseline":
-            # Old behaviour: equal weights, bucket counts over the whole window.
+            # Old behaviour: equal weights and the day-of-week buckets in use.
             patch = HistoryFetcher._apply_recency
             HistoryFetcher._apply_recency = lambda self, rows, *a: a  # type: ignore[assignment]
+            history.LOAD_DAY_BUCKETS_ENABLED = True
         ratios[label] = {}
         for name, days in stretches.items():
             if args.verbose:
                 print(f"{label} {name}: day actual forecast ratio")
-            ratio, mape, used = evaluate(days, hourly, tz, args.verbose, args.half_life)
+            ratio, mape, shape, used = evaluate(days, hourly, tz, args.verbose)
             ratios[label][name] = ratio
             print(
-                f"{label:9s} {name:5s} ratio {ratio:.2f}  MAPE {mape:4.0f}%  ({used} days)"
+                f"{label:9s} {name:5s} ratio {ratio:.2f}  daily err {mape:3.0f}%  hourly shape err {shape:3.0f}%  ({used} days)"
             )
         if label == "baseline":
             HistoryFetcher._apply_recency = patch  # type: ignore[assignment]
+            history.LOAD_DAY_BUCKETS_ENABLED = False
 
     lo, hi = args.hot_range
     ok_hot = lo <= ratios["new"]["hot"] <= hi

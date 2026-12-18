@@ -3,13 +3,12 @@
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, AsyncMock, patch
+from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.localshift.const import (
     CONF_AWAY_ENTITY,
-    CONF_LOAD_HALF_LIFE_DAYS,
-    MIN_SAMPLES_PER_AGGREGATE_HOUR,
-    MIN_SAMPLES_PER_DAY_HOUR,
+    MIN_SAMPLES_PER_HOUR,
 )
 from custom_components.localshift.forecast.history import (
     HistoryFetcher,
@@ -1502,7 +1501,7 @@ class TestAwayMasking:
         assert result["combined_avg"][8] == 1.0
         assert result["combined_counts"][8] == 2
 
-    def test_away_rows_dropped_counts_fall_by_exactly_two(self, history_fetcher):
+    def test_away_rows_dropped_counts_fall_by_exactly_two(self, history_fetcher, buckets_on):
         """Two away rows at the same hour are dropped; the average becomes home-only."""
         # Mon-Fri (all weekdays) at 08:00 UTC (this test env's default tz is UTC, so as_local is a no-op).
         rows = [
@@ -2132,65 +2131,145 @@ class TestAwayProfile:
         assert profiles.away_counts[20] == 1
 
 
+@pytest.fixture
+def buckets_on(monkeypatch):
+    """Re-enable the day-of-week buckets (off by default since #1331)."""
+    monkeypatch.setattr(
+        "custom_components.localshift.forecast.history.LOAD_DAY_BUCKETS_ENABLED",
+        True,
+    )
+
+
 class TestRecencyWeighting:
-    """Issue #1331: recency-weighted hour-of-day profile."""
+    """Issue #1331: recency-weighted hourly profiles."""
 
     @staticmethod
-    def _rows(values_by_age_days, hour=12):
-        """One 12:00 UTC row per age (days before the newest row)."""
-        newest = datetime(2026, 12, 18, hour, tzinfo=UTC)
+    def _rows(values_by_age_days):
+        """One row per age (days before the newest row, 2026-12-18 12:00 UTC)."""
+        newest = datetime(2026, 12, 18, 12, tzinfo=UTC)
         return [
             {"start": newest - timedelta(days=age), "mean": kw}
             for age, kw in values_by_age_days.items()
         ]
 
+    @pytest.fixture
+    def local_tz(self):
+        """Run with a non-UTC HA default timezone, restoring it afterwards."""
+        from homeassistant.util import dt as ha_dt
+
+        previous = ha_dt.DEFAULT_TIME_ZONE
+        ha_dt.set_default_time_zone(ZoneInfo("Australia/Sydney"))
+        yield ZoneInfo("Australia/Sydney")
+        ha_dt.set_default_time_zone(previous)
+
     def test_half_life_halves_the_weight(self, history_fetcher):
-        """A sample one half-life old counts half as much as the newest."""
-        rows = self._rows({0: 3.0, 4: 1.0})  # default half-life is 4 days
-        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        """A sample one half-life (4 days) old counts half as much as the newest."""
+        result = history_fetcher._compute_historical_profiles(
+            self._rows({0: 3.0, 4: 1.0}), UTC
+        )
         # (1.0 * 3.0 + 0.5 * 1.0) / 1.5
-        value = next(iter(result["combined_avg"].values()))
-        assert value == pytest.approx(3.5 / 1.5)
+        assert next(iter(result["combined_avg"].values())) == pytest.approx(3.5 / 1.5)
 
     def test_hot_spell_pulls_profile_up(self, history_fetcher):
-        """Three recent hot days outweigh three weeks of mild ones."""
+        """Three hot days outweigh 25 mild ones, well above the flat 28-day mean."""
         mild = {age: 1.0 for age in range(3, 28)}
         hot = {0: 3.0, 1: 3.0, 2: 3.0}
         result = history_fetcher._compute_historical_profiles(
             self._rows({**mild, **hot}), UTC
         )
+        weights = {age: 0.5 ** (age / 4) for age in range(28)}
+        expected = sum(weights[a] * v for a, v in {**mild, **hot}.items()) / sum(
+            weights.values()
+        )
         flat_mean = (25 * 1.0 + 3 * 3.0) / 28
-        assert max(result["combined_avg"].values()) > flat_mean + 0.5
-
-    def test_configured_half_life_is_used(self, history_fetcher):
-        """The half-life option overrides the default."""
-        history_fetcher.entry.options = {CONF_LOAD_HALF_LIFE_DAYS: 1}
-        rows = self._rows({0: 3.0, 1: 1.0})
-        result = history_fetcher._compute_historical_profiles(rows, UTC)
         value = next(iter(result["combined_avg"].values()))
-        assert value == pytest.approx((3.0 + 0.5) / 1.5)
+        assert value == pytest.approx(expected)
+        assert value > flat_mean * 1.4
 
-    def test_invalid_half_life_falls_back_to_default(self, history_fetcher):
-        """A non-positive option value is ignored."""
-        history_fetcher.entry.options = {CONF_LOAD_HALF_LIFE_DAYS: 0}
-        rows = self._rows({0: 3.0, 4: 1.0})
+    def test_bucket_averages_are_weighted_and_counts_stay_full_window(
+        self, history_fetcher, local_tz, buckets_on
+    ):
+        """Day, weekday and weekend averages share the weights; counts do not."""
+        # Fridays at 12:00 UTC: 18, 11, 4 Dec and 27 Nov. Local Sydney 23:00.
+        result = history_fetcher._compute_historical_profiles(
+            self._rows({0: 3.0, 7: 1.0, 14: 1.0, 21: 1.0}), local_tz
+        )
+        friday = 4
+        weights = [0.5 ** (age / 4) for age in (0, 7, 14, 21)]
+        expected = (3.0 * weights[0] + sum(weights[1:])) / sum(weights)
+        assert result["daily_avg"][friday][23] == pytest.approx(expected)
+        assert result["weekday_avg"][23] == pytest.approx(expected)
+        assert result["combined_avg"][23] == pytest.approx(expected)
+        assert result["daily_counts"][friday][23] == 4
+        assert result["weekday_counts"][23] == 4
+
+    def test_local_timezone_assigns_hour_and_weekday(self, history_fetcher, local_tz):
+        """22:00 UTC on a Friday is 09:00 Saturday in Sydney (UTC+11 in December)."""
+        rows = [{"start": datetime(2026, 12, 18, 22, tzinfo=UTC), "mean": 2.0}]
+        result = history_fetcher._compute_historical_profiles(rows, local_tz)
+        assert result["combined_avg"] == {9: pytest.approx(2.0)}
+        assert result["daily_avg"][5] == {9: pytest.approx(2.0)}
+        assert result["weekend_avg"] == {9: pytest.approx(2.0)}
+
+    def test_profile_source_follows_full_window_counts(
+        self, history_fetcher, buckets_on
+    ):
+        """profile_source is decided from the same counts the buckets report."""
+        newest = datetime(2026, 12, 18, 12, tzinfo=UTC)
+        rows = [
+            {"start": newest - timedelta(days=d, hours=h), "mean": 1.0}
+            for d in range(28)
+            for h in range(24)
+        ]
         result = history_fetcher._compute_historical_profiles(rows, UTC)
-        value = next(iter(result["combined_avg"].values()))
-        assert value == pytest.approx(3.5 / 1.5)
+        assert result["profile_source"] == "weekday_weekend"
+        assert max(result["weekday_counts"].values()) >= MIN_SAMPLES_PER_HOUR
 
-    def test_stale_day_bucket_does_not_qualify(self, history_fetcher):
-        """Four weekly samples exist, but only one is recent: bucket falls away."""
-        # Thursdays 18, 11, 4 Dec and 27 Nov at 12:00 UTC.
-        rows = self._rows({0: 3.0, 7: 1.0, 14: 1.0, 21: 1.0})
+    def test_very_old_sample_does_not_divide_by_zero(self, history_fetcher):
+        """A weight that underflows to 0.0 must not raise."""
+        rows = self._rows({0: 1.0, 20000: 5.0})
         result = history_fetcher._compute_historical_profiles(rows, UTC)
-        thursday = datetime(2026, 12, 18, tzinfo=UTC).weekday()
-        counts = result["daily_counts"][thursday]
-        assert max(counts.values()) == 1
-        assert max(counts.values()) < MIN_SAMPLES_PER_DAY_HOUR
-        assert max(result["weekday_counts"].values()) < MIN_SAMPLES_PER_AGGREGATE_HOUR
+        assert next(iter(result["combined_avg"].values())) == pytest.approx(1.0)
 
-    def test_empty_rows_leave_profiles_unchanged(self, history_fetcher):
-        """No parseable rows: nothing to weight, no crash."""
+    def test_weighted_bucket_still_wins_in_resolver(self, history_fetcher, buckets_on):
+        """Re-enabled, a bucket with its own weekday/weekend shape still wins."""
+        from custom_components.localshift.forecast.load import (
+            LoadForecaster,
+            LoadProfiles,
+        )
+
+        newest = datetime(2026, 12, 18, 12, tzinfo=UTC)  # a Friday
+        rows = []
+        for age in range(28):
+            start = newest - timedelta(days=age)
+            weekend = start.weekday() >= 5
+            rows.append({"start": start, "mean": 4.0 if weekend else 1.0})
+        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        forecaster = LoadForecaster(history_fetcher.entry)
+        forecaster.set_daily_profiles(
+            LoadProfiles(
+                daily_avg=result["daily_avg"],
+                daily_counts=result["daily_counts"],
+                weekday_avg=result["weekday_avg"],
+                weekday_counts=result["weekday_counts"],
+                weekend_avg=result["weekend_avg"],
+                weekend_counts=result["weekend_counts"],
+            )
+        )
+        saturday, wednesday = 5, 2
+        hour = next(iter(result["combined_avg"]))
+        sat, sat_tags = forecaster._resolve_daily_profile(
+            saturday, result["combined_avg"]
+        )
+        wed, wed_tags = forecaster._resolve_daily_profile(
+            wednesday, result["combined_avg"]
+        )
+        assert sat[hour] == pytest.approx(4.0)
+        assert wed[hour] == pytest.approx(1.0)
+        assert sat_tags[hour] == "day_5" and wed_tags[hour] == "day_2"
+
+    def test_unparseable_rows_leave_profiles_empty(self, history_fetcher):
+        """No usable row: nothing to weight, no crash."""
         result = history_fetcher._compute_historical_profiles(
             [
                 {"start": "garbage", "mean": 1.0},
@@ -2200,3 +2279,18 @@ class TestRecencyWeighting:
             UTC,
         )
         assert result["combined_avg"] == {}
+
+    def test_day_buckets_report_no_samples_by_default(self, history_fetcher):
+        """Disabled (#1331): bucket counts are empty so no bucket qualifies."""
+        newest = datetime(2026, 12, 18, 12, tzinfo=UTC)
+        rows = [
+            {"start": newest - timedelta(days=d, hours=h), "mean": 1.0}
+            for d in range(28)
+            for h in range(24)
+        ]
+        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        assert result["daily_counts"] == {}
+        assert result["weekday_counts"] == {}
+        assert result["weekend_counts"] == {}
+        assert result["profile_source"] == "weekday_weekend"
+        assert result["combined_counts"]
