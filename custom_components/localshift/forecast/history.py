@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import statistics
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -26,7 +27,7 @@ try:
 except Exception:  # pragma: no cover
 
     class ConfigEntry:  # pragma: no cover
-        pass
+        options: Mapping[str, Any]
 
     class _ConfigStub:  # pragma: no cover
         """Stub for HA config when homeassistant is not available."""
@@ -88,6 +89,8 @@ except Exception:  # pragma: no cover
 from ..const import (
     AWAY_FLOOR_HOURS,
     HISTORY_WINDOW_DAYS,
+    LOAD_DAY_BUCKETS_ENABLED,
+    LOAD_RECENCY_HALF_LIFE_DAYS,
     MIN_SAMPLES_PER_HOUR,
     RECENT_LOAD_SHORT_WINDOW_SAMPLES,
 )
@@ -226,6 +229,14 @@ class HistoryFetcher:
             self._historical_load_cache = hourly_avg_kw
             self._historical_load_sample_counts = sample_counts
             self._historical_load_source = "statistics"
+
+            if not LOAD_DAY_BUCKETS_ENABLED:
+                # Issue #1331: the forecast uses the recency-weighted combined
+                # profile only, so serve no day-of-week/weekday/weekend
+                # buckets and say so (see LOAD_DAY_BUCKETS_ENABLED).
+                weekday_avg, weekend_avg, daily_avg = {}, {}, {}
+                weekday_counts, weekend_counts, daily_counts = {}, {}, {}
+                profile_source = "combined_fallback"
 
             # Store day-of-week profiles
             self._weekday_hourly_avg_kw = weekday_avg
@@ -526,6 +537,10 @@ class HistoryFetcher:
 
         profile_source = self._determine_profile_source(weekday_counts, weekend_counts)
 
+        combined_avg, daily_avg, weekday_avg, weekend_avg = self._apply_recency(
+            rows, combined_avg, daily_avg, weekday_avg, weekend_avg
+        )
+
         return {
             "combined_avg": combined_avg,
             "combined_counts": combined_counts,
@@ -543,6 +558,64 @@ class HistoryFetcher:
             "hvac_avg": hvac_avg,
             "hvac_counts": hvac_counts,
         }
+
+    def _apply_recency(
+        self,
+        rows: list[dict[str, Any]],
+        combined_avg: dict[int, float],
+        daily_avg: dict[int, dict[int, float]],
+        weekday_avg: dict[int, float],
+        weekend_avg: dict[int, float],
+    ) -> tuple[
+        dict[int, float],
+        dict[int, dict[int, float]],
+        dict[int, float],
+        dict[int, float],
+    ]:
+        """Recency-weight every hourly profile (Issue #1331).
+
+        Each sample counts 0.5 ** (age / LOAD_RECENCY_HALF_LIFE_DAYS), age
+        measured from the newest row. Sample counts are untouched, so the
+        MIN_SAMPLES thresholds still gate each bucket on the full window.
+        With no parseable sample the input profiles are returned unchanged;
+        otherwise they are rebuilt from the samples that parsed.
+        """
+        # (day_of_week, hour) -> [sum(weight * kw), sum(weight)]
+        acc: dict[tuple[int, int], list[float]] = {}
+        samples: list[tuple[datetime, float]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            start = self._parse_row_start(row.get("start"))
+            try:
+                kw = float(row.get("mean"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
+            if start is not None:
+                samples.append((start, kw))
+        if not samples:
+            return combined_avg, daily_avg, weekday_avg, weekend_avg
+
+        newest = max(start for start, _ in samples)
+        for start, kw in samples:
+            age_days = (newest - start).total_seconds() / 86400
+            weight = 0.5 ** (age_days / LOAD_RECENCY_HALF_LIFE_DAYS)
+            local = dt_util.as_local(start)
+            cell = acc.setdefault((local.weekday(), local.hour), [0.0, 0.0])
+            cell[0] += weight * kw
+            cell[1] += weight
+
+        def merge(days: range | tuple[int, ...]) -> dict[int, float]:
+            out: dict[int, float] = {}
+            for hour in range(24):
+                cells = [acc[(d, hour)] for d in days if (d, hour) in acc]
+                total = sum(c[1] for c in cells)
+                if total > 0:
+                    out[hour] = sum(c[0] for c in cells) / total
+            return out
+
+        new_daily = {d: merge((d,)) for d in range(7)}
+        return merge(range(7)), new_daily, merge(range(5)), merge((5, 6))
 
     def _compute_hourly_averages(
         self, samples_by_hour: dict[int, list[float]]

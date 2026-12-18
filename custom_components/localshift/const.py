@@ -74,6 +74,20 @@ BATTERY_CAPACITY_KWH = 13.5
 # History window for consumption profile calculation (4 weeks for better statistics)
 HISTORY_WINDOW_DAYS = 28
 
+# Issue #1331: every hourly load profile (combined, weekday/weekend, per day)
+# weights each sample by 0.5 ** (age / half-life), so a heat spell that starts
+# inside the 28-day window is not diluted by three weeks of mild days. 4 days
+# chosen from a backtest over recorded load (scripts/backtest_load_forecast.py).
+LOAD_RECENCY_HALF_LIFE_DAYS = 4.0
+# Issue #1331: the day-of-week and weekday/weekend buckets (#679) are NOT used
+# by the forecast. A 28-day hourly window gives each day-of-week bucket at most
+# 4 samples (8 for weekend), so even recency-weighted they leave one or two
+# effective values; the backtest shows they are noisier than the weighted
+# combined profile (hot-week ratio 0.83 with them, 0.91 without; hourly shape
+# error 46% vs 43% baseline). The buckets are still computed and the resolver
+# is unchanged, so a longer window or finer data can switch this back to True.
+LOAD_DAY_BUCKETS_ENABLED = False
+
 # Minimum samples per hour before using profile-specific data
 MIN_SAMPLES_PER_HOUR = 3
 
