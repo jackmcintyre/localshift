@@ -87,7 +87,10 @@ except Exception:  # pragma: no cover
 
 from ..const import (
     AWAY_FLOOR_HOURS,
+    CONF_LOAD_HALF_LIFE_DAYS,
+    DEFAULT_LOAD_HALF_LIFE_DAYS,
     HISTORY_WINDOW_DAYS,
+    LOAD_BUCKET_RECENT_DAYS,
     MIN_SAMPLES_PER_HOUR,
     RECENT_LOAD_SHORT_WINDOW_SAMPLES,
 )
@@ -526,6 +529,12 @@ class HistoryFetcher:
 
         profile_source = self._determine_profile_source(weekday_counts, weekend_counts)
 
+        combined_avg, daily_counts, weekday_counts, weekend_counts = (
+            self._apply_recency(
+                rows, combined_avg, daily_counts, weekday_counts, weekend_counts
+            )
+        )
+
         return {
             "combined_avg": combined_avg,
             "combined_counts": combined_counts,
@@ -543,6 +552,64 @@ class HistoryFetcher:
             "hvac_avg": hvac_avg,
             "hvac_counts": hvac_counts,
         }
+
+    def _apply_recency(
+        self,
+        rows: list[dict[str, Any]],
+        combined_avg: dict[int, float],
+        daily_counts: dict[int, dict[int, int]],
+        weekday_counts: dict[int, int],
+        weekend_counts: dict[int, int],
+    ) -> tuple[
+        dict[int, float], dict[int, dict[int, int]], dict[int, int], dict[int, int]
+    ]:
+        """Recency-weight the hour-of-day profile (Issue #1331).
+
+        Each sample counts 0.5 ** (age / half-life), age measured from the
+        newest row. Bucket counts only include the last LOAD_BUCKET_RECENT_DAYS
+        days, so a day-of-week bucket needs recent samples to beat the
+        weighted profile. Returns the inputs unchanged when no row parses.
+        """
+        opt = self.entry.options.get(CONF_LOAD_HALF_LIFE_DAYS)
+        half_life = (
+            float(opt)
+            if isinstance(opt, int | float) and opt > 0
+            else DEFAULT_LOAD_HALF_LIFE_DAYS
+        )
+        samples: list[tuple[datetime, float]] = []
+        for row in rows:
+            start = (
+                self._parse_row_start(row.get("start"))
+                if isinstance(row, dict)
+                else None
+            )
+            try:
+                kw = float(row["mean"]) if start else None
+            except (TypeError, ValueError, KeyError):
+                continue
+            if start is not None and kw is not None:
+                samples.append((start, kw))
+        if not samples:
+            return combined_avg, daily_counts, weekday_counts, weekend_counts
+
+        newest = max(start for start, _ in samples)
+        weighted: dict[int, list[float]] = {}  # hour -> [sum(w * kw), sum(w)]
+        recent: dict[int, dict[int, int]] = {d: {} for d in range(7)}
+        for start, kw in samples:
+            age_days = (newest - start).total_seconds() / 86400
+            local = dt_util.as_local(start)
+            weight = 0.5 ** (age_days / half_life)
+            acc = weighted.setdefault(local.hour, [0.0, 0.0])
+            acc[0] += weight * kw
+            acc[1] += weight
+            if age_days < LOAD_BUCKET_RECENT_DAYS:
+                day = recent[local.weekday()]
+                day[local.hour] = day.get(local.hour, 0) + 1
+
+        new_combined = {h: acc[0] / acc[1] for h, acc in weighted.items()}
+        new_weekday = {h: sum(recent[d].get(h, 0) for d in range(5)) for h in range(24)}
+        new_weekend = {h: sum(recent[d].get(h, 0) for d in (5, 6)) for h in range(24)}
+        return new_combined, recent, new_weekday, new_weekend
 
     def _compute_hourly_averages(
         self, samples_by_hour: dict[int, list[float]]

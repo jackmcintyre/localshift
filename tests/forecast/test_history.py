@@ -5,7 +5,12 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, AsyncMock, patch
 import pytest
 
-from custom_components.localshift.const import CONF_AWAY_ENTITY
+from custom_components.localshift.const import (
+    CONF_AWAY_ENTITY,
+    CONF_LOAD_HALF_LIFE_DAYS,
+    MIN_SAMPLES_PER_AGGREGATE_HOUR,
+    MIN_SAMPLES_PER_DAY_HOUR,
+)
 from custom_components.localshift.forecast.history import (
     HistoryFetcher,
 )
@@ -2125,3 +2130,73 @@ class TestAwayProfile:
         assert profiles.floor_kw == pytest.approx(0.4)
         assert profiles.away_avg[20] == pytest.approx(0.6)
         assert profiles.away_counts[20] == 1
+
+
+class TestRecencyWeighting:
+    """Issue #1331: recency-weighted hour-of-day profile."""
+
+    @staticmethod
+    def _rows(values_by_age_days, hour=12):
+        """One 12:00 UTC row per age (days before the newest row)."""
+        newest = datetime(2026, 12, 18, hour, tzinfo=UTC)
+        return [
+            {"start": newest - timedelta(days=age), "mean": kw}
+            for age, kw in values_by_age_days.items()
+        ]
+
+    def test_half_life_halves_the_weight(self, history_fetcher):
+        """A sample one half-life old counts half as much as the newest."""
+        rows = self._rows({0: 3.0, 4: 1.0})  # default half-life is 4 days
+        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        # (1.0 * 3.0 + 0.5 * 1.0) / 1.5
+        value = next(iter(result["combined_avg"].values()))
+        assert value == pytest.approx(3.5 / 1.5)
+
+    def test_hot_spell_pulls_profile_up(self, history_fetcher):
+        """Three recent hot days outweigh three weeks of mild ones."""
+        mild = {age: 1.0 for age in range(3, 28)}
+        hot = {0: 3.0, 1: 3.0, 2: 3.0}
+        result = history_fetcher._compute_historical_profiles(
+            self._rows({**mild, **hot}), UTC
+        )
+        flat_mean = (25 * 1.0 + 3 * 3.0) / 28
+        assert max(result["combined_avg"].values()) > flat_mean + 0.5
+
+    def test_configured_half_life_is_used(self, history_fetcher):
+        """The half-life option overrides the default."""
+        history_fetcher.entry.options = {CONF_LOAD_HALF_LIFE_DAYS: 1}
+        rows = self._rows({0: 3.0, 1: 1.0})
+        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        value = next(iter(result["combined_avg"].values()))
+        assert value == pytest.approx((3.0 + 0.5) / 1.5)
+
+    def test_invalid_half_life_falls_back_to_default(self, history_fetcher):
+        """A non-positive option value is ignored."""
+        history_fetcher.entry.options = {CONF_LOAD_HALF_LIFE_DAYS: 0}
+        rows = self._rows({0: 3.0, 4: 1.0})
+        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        value = next(iter(result["combined_avg"].values()))
+        assert value == pytest.approx(3.5 / 1.5)
+
+    def test_stale_day_bucket_does_not_qualify(self, history_fetcher):
+        """Four weekly samples exist, but only one is recent: bucket falls away."""
+        # Thursdays 18, 11, 4 Dec and 27 Nov at 12:00 UTC.
+        rows = self._rows({0: 3.0, 7: 1.0, 14: 1.0, 21: 1.0})
+        result = history_fetcher._compute_historical_profiles(rows, UTC)
+        thursday = datetime(2026, 12, 18, tzinfo=UTC).weekday()
+        counts = result["daily_counts"][thursday]
+        assert max(counts.values()) == 1
+        assert max(counts.values()) < MIN_SAMPLES_PER_DAY_HOUR
+        assert max(result["weekday_counts"].values()) < MIN_SAMPLES_PER_AGGREGATE_HOUR
+
+    def test_empty_rows_leave_profiles_unchanged(self, history_fetcher):
+        """No parseable rows: nothing to weight, no crash."""
+        result = history_fetcher._compute_historical_profiles(
+            [
+                {"start": "garbage", "mean": 1.0},
+                {"start": None, "mean": None},
+                {"start": datetime(2026, 12, 18, tzinfo=UTC), "mean": "unavailable"},
+            ],
+            UTC,
+        )
+        assert result["combined_avg"] == {}
