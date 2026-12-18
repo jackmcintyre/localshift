@@ -227,11 +227,13 @@ SOLAR_WEATHER_FORECAST_SCALE: dict[str, float] = {
 # Forecast error, (forecast - actual) / forecast, by weather and time of day.
 # Positive is an over-forecast. The shape is the live one (mornings come in
 # over the forecast, afternoons under it, cloud is over-forecast throughout);
-# the sizes are chosen so that every consumer has something to act on.
+# the sizes are chosen so that every consumer has something to act on, and so
+# that the energy-weighted accuracy (#1299) still reads about 0.75, inside the
+# range where the ceiling discounts (a sizes-only retune: they were 1.5x smaller).
 SOLAR_BIAS: dict[str, dict[str, float]] = {
-    "sunny": {"morning": -0.10, "afternoon": 0.08, "evening": 0.15},
-    "cloudy": {"morning": 0.12, "afternoon": 0.30, "evening": 0.40},
-    "rainy": {"morning": 0.35, "afternoon": 0.50, "evening": 0.60},
+    "sunny": {"morning": -0.15, "afternoon": 0.12, "evening": 0.22},
+    "cloudy": {"morning": 0.18, "afternoon": 0.45, "evening": 0.60},
+    "rainy": {"morning": 0.50, "afternoon": 0.70, "evening": 0.85},
 }
 # Solcast's P10 as a share of its median, by weather.
 SOLAR_P10_RATIO: dict[str, float] = {"sunny": 0.85, "cloudy": 0.55, "rainy": 0.35}

@@ -73,7 +73,7 @@
     },
     "load_slots_on_ceiling": 0,
     "solar_absent_confidence": 1.0,
-    "solar_accuracy": 0.85213,
+    "solar_accuracy": 0.774884,
     "solar_bias_slots": 0,
     "solar_samples": 358,
     "weather": "sunny"

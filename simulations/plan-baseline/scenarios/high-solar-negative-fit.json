@@ -330,8 +330,8 @@
   "live_like": {
    "commanded_mode": "self_consumption",
    "coverage": {
-    "confidence_ceiling_today": 0.772529,
-    "confidence_ceiling_tomorrow": 0.772529,
+    "confidence_ceiling_today": 0.673282,
+    "confidence_ceiling_tomorrow": 0.673282,
     "day_type": "weekday",
     "load_slots": {
      "aggregate_weekday": 0,
@@ -340,8 +340,8 @@
      "day": 96
     },
     "load_slots_on_ceiling": 0,
-    "solar_absent_confidence": 0.772529,
-    "solar_accuracy": 0.85213,
+    "solar_absent_confidence": 0.673282,
+    "solar_accuracy": 0.774884,
     "solar_bias_slots": 8,
     "solar_samples": 358,
     "weather": "sunny"
@@ -382,16 +382,16 @@
     "can_solar_reach_target": true,
     "error_message": null,
     "planner_version": "dp_v1",
-    "projected_export_kwh": 7.914,
+    "projected_export_kwh": 8.588,
     "projected_import_kwh": 0.0,
-    "projected_net_cost": -0.7531,
+    "projected_net_cost": -0.8129,
     "reason_code_histogram": {
      "IDLE": 3,
      "SOC_CEILING_CONSTRAINT": 1,
      "SOLAR_OPPORTUNITY_WAIT": 18,
      "SOLAR_SURPLUS_CAPTURE": 6
     },
-    "states_explored": 2552,
+    "states_explored": 2768,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 28
@@ -439,9 +439,9 @@
     "planner_version": "dp_v1",
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": null,
-    "projected_export_kwh": 7.914,
+    "projected_export_kwh": 8.588,
     "projected_import_kwh": 0.0,
-    "projected_net_cost": -0.7531,
+    "projected_net_cost": -0.8129,
     "reason_code_histogram": {
      "IDLE": 3,
      "SOC_CEILING_CONSTRAINT": 1,
@@ -502,14 +502,14 @@
     ["2026-02-17T04:30:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 20.79, 0.0, 0.0, 0.0, 0.141, 0.08, -0.02, 5.0],
     ["2026-02-17T05:00:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 19.47, 0.0, 0.0, 0.0, 0.17, 0.1, -0.01, 5.0],
     ["2026-02-17T05:30:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 18.14, 0.0, 0.0, 0.0, 0.17, 0.1, -0.01, 5.0],
-    ["2026-02-17T06:00:00+11:00", 30, "hold", "IDLE", 17.95, 0.0, 0.0, 0.268, 0.293, 0.12, 0.02, 5.0],
-    ["2026-02-17T06:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 22.98, 0.0, 0.0, 1.031, 0.293, 0.12, 0.02, 5.0],
-    ["2026-02-17T07:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 34.2, 0.0, 0.0, 2.062, 0.415, 0.15, 0.05, 5.0],
-    ["2026-02-17T07:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 51.13, 0.0, 0.0, 2.9, 0.415, 0.15, 0.05, 5.0],
-    ["2026-02-17T08:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 68.17, 0.0, 0.7654, 3.615, 0.349, 0.18, 0.08, 5.0],
-    ["2026-02-17T08:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 85.21, 0.0, 1.1504, 4.0, 0.349, 0.18, 0.08, 5.0],
-    ["2026-02-17T09:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 100.0, 0.0, 1.8586, 4.275, 0.245, 0.2, 0.1, 5.0],
-    ["2026-02-17T09:30:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 4.1394, 4.385, 0.245, 0.2, 0.1, 5.0]
+    ["2026-02-17T06:00:00+11:00", 30, "hold", "IDLE", 18.04, 0.0, 0.0, 0.28, 0.293, 0.12, 0.02, 5.0],
+    ["2026-02-17T06:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 23.24, 0.0, 0.0, 1.056, 0.293, 0.12, 0.02, 5.0],
+    ["2026-02-17T07:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 34.8, 0.0, 0.0, 2.112, 0.415, 0.15, 0.05, 5.0],
+    ["2026-02-17T07:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 51.84, 0.0, 0.0591, 2.975, 0.415, 0.15, 0.05, 5.0],
+    ["2026-02-17T08:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 68.88, 0.0, 0.8726, 3.722, 0.349, 0.18, 0.08, 5.0],
+    ["2026-02-17T08:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 85.91, 0.0, 1.2751, 4.125, 0.349, 0.18, 0.08, 5.0],
+    ["2026-02-17T09:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 100.0, 0.0, 2.0998, 4.412, 0.245, 0.2, 0.1, 5.0],
+    ["2026-02-17T09:30:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 4.2816, 4.527, 0.245, 0.2, 0.1, 5.0]
    ]
   }
  }
