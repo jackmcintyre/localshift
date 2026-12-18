@@ -26,7 +26,7 @@ try:
 except Exception:  # pragma: no cover
 
     class ConfigEntry:  # pragma: no cover
-        pass
+        options: dict[str, Any]
 
     class _ConfigStub:  # pragma: no cover
         """Stub for HA config when homeassistant is not available."""
