@@ -15,7 +15,9 @@
 #
 # "dirty" is true when custom_components/localshift has uncommitted changes in
 # REPO_DIR, i.e. the deployed code is not exactly that commit. A REPO_DIR that
-# is not a git checkout stamps commit "unknown".
+# is not a git checkout stamps commit "unknown". If the commit is known but
+# git status fails, "dirty" is null (unknown), never false: the stamp does not
+# claim a clean build it could not check.
 #
 # The HA host's pull deployer runs this after every ship and rollback (and the
 # emergency-only deploy.sh after its copy). BUILD/ is gitignored, so a copy
@@ -32,10 +34,17 @@ REPO_DIR="$1"
 DEST_DIR="$2"
 
 if COMMIT=$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null); then
-    if [ -n "$(git -C "$REPO_DIR" status --porcelain -- custom_components/localshift)" ]; then
-        DIRTY=true
+    # Take the exit code of status separately from its output: a
+    # failed status (permissions, corrupt index, "dubious ownership") prints
+    # nothing, which must not be read as clean.
+    if STATUS=$(git -C "$REPO_DIR" status --porcelain -- custom_components/localshift 2>/dev/null); then
+        if [ -n "$STATUS" ]; then
+            DIRTY=true
+        else
+            DIRTY=false
+        fi
     else
-        DIRTY=false
+        DIRTY=null
     fi
 else
     COMMIT="unknown"
