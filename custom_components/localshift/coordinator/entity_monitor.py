@@ -15,24 +15,38 @@ import logging
 from datetime import time, timedelta
 from typing import TYPE_CHECKING
 
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from ..const import (
     CONF_PRICING_DATA_SOURCE,
     CONF_PRICING_GENERAL_FORECAST,
     CONF_PRICING_GENERAL_PRICE,
+    CONF_TESLEMETRY_BATTERY_POWER,
     CONF_TESLEMETRY_SELL_TARIFF,
+    CONF_TESLEMETRY_SOC,
+    CONF_TESLEMETRY_SOLAR_POWER,
     CONF_WEATHER_ENTITY,
     DEFAULT_PRICING_DATA_SOURCE,
+    DOMAIN,
     PRICING_SOURCE_AMBER_EXPRESS,
     TESLA_TARIFF_LOOKAHEAD_HOURS,
 )
+from ..utils.entity_configs import stale_battery_inputs
 from ..utils.export_availability import export_blocked_periods
 
 if TYPE_CHECKING:  # pragma: no cover
     from .coordinator import LocalShiftCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Repair issue raised while the battery inputs have stopped reporting (#1347).
+STALE_INPUTS_ISSUE_ID = "battery_inputs_stale"
+_STALE_INPUT_LABELS = {
+    CONF_TESLEMETRY_SOC: "battery state of charge",
+    CONF_TESLEMETRY_BATTERY_POWER: "battery power",
+    CONF_TESLEMETRY_SOLAR_POWER: "solar power",
+}
 
 
 class EntityMonitor:
@@ -53,6 +67,10 @@ class EntityMonitor:
         # Issue #995: the synthetic-slot warning this monitor last appended, so
         # it can be withdrawn before the next one is added.
         self._synthetic_slot_warning: str | None = None
+        # #1347: the stale inputs the repair issue currently names, or None
+        # while no issue is raised. Compared each check so a steady state
+        # touches the registry once, not every tick.
+        self._stale_inputs_raised: tuple[str, ...] | None = None
 
     def read_all_external_state(self) -> None:
         """Read current state of all monitored external entities."""
@@ -97,6 +115,8 @@ class EntityMonitor:
         data.entity_health = health_summary.get("entities", {})
         data.last_entity_check = health_summary.get("last_check", "")
 
+        self._sync_stale_inputs_repair(data.entity_health)
+
         # Check LocalShift internal entities
         data.localshift_entity_health = validator.check_all_localshift_entities()
 
@@ -123,6 +143,36 @@ class EntityMonitor:
         if data.entity_warnings:
             for warning in data.entity_warnings:
                 _LOGGER.debug("Entity health warning: %s", warning)
+
+    def _sync_stale_inputs_repair(self, entity_health: dict[str, object]) -> None:
+        """Raise a repair issue while battery inputs are stale, delete it when they clear.
+
+        #1347: a stopped Teslemetry integration leaves the plan resting on frozen
+        values. The summary says so (#1276); this tells the owner. Not raised
+        during the startup grace period, when inputs have not reported yet.
+        """
+        stale = tuple(stale_battery_inputs(entity_health))
+        if stale and self._coordinator._is_in_startup_grace():
+            return
+        if stale == (self._stale_inputs_raised or ()):
+            return
+        hass = self._coordinator.hass
+        if not stale:
+            ir.async_delete_issue(hass, DOMAIN, STALE_INPUTS_ISSUE_ID)
+            self._stale_inputs_raised = None
+            return
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            STALE_INPUTS_ISSUE_ID,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=STALE_INPUTS_ISSUE_ID,
+            translation_placeholders={
+                "inputs": ", ".join(_STALE_INPUT_LABELS[key] for key in stale)
+            },
+        )
+        self._stale_inputs_raised = stale
 
     def _apply_synthetic_slot_health(self) -> None:
         """Escalate a sustained synthetic-slot-0 rate into integration_status.
