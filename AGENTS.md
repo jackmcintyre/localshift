@@ -42,7 +42,7 @@ When modifying DP optimizer, you MUST consult `docs/PLANNING_MODEL.md` first:
 | Add entity | Create in platform file, update `docs/ENTITY_REFERENCE.md` |
 | Modify state | Edit `state/` directory |
 | Change optimizer | Edit `engine/`, consult PLANNING_MODEL.md |
-| Config flow | Edit `config_flow/` |
+| Config flow | Edit `flow/` (re-exported by `config_flow.py`) |
 | Add test | `tests/test_*.py`, use fixtures from `conftest.py` |
 
 ## Navigation

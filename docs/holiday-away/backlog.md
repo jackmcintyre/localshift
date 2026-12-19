@@ -6,7 +6,7 @@ type hints. For the planner-floor change, consult `docs/PLANNING_MODEL.md`. Neve
 
 - [ ] 1. Add an optional "away entity" option to LocalShift's config and options flow, as specified in docs/holiday-away/plan.md "What to build" item 1.
   - It names any on/off entity; the house will set `input_boolean.holiday_mode`.
-  - Add the constant in `const.py`, the schema in `config_flow/schemas.py` and validation in `config_flow/validators.py`, plus a small helper that reports whether away is active (the entity is on).
+  - Add the constant in `const.py`, the schema in `flow/schemas.py` and validation in `flow/validators.py`, plus a small helper that reports whether away is active (the entity is on).
   - Unset means no behaviour change.
   - Write the failing tests first.
   - Acceptance: every existing test passes unchanged, new tests cover set, unset and a missing entity, and coverage stays at 95% or above.

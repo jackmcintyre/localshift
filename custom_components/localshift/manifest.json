@@ -4,6 +4,7 @@
   "codeowners": ["@jackmcintyre"],
   "config_flow": true,
   "dependencies": ["solcast_solar"],
+  "after_dependencies": ["recorder"],
   "documentation": "https://github.com/jackmcintyre/localshift",
   "integration_type": "device",
   "iot_class": "calculated",

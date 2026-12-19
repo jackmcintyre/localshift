@@ -3,7 +3,7 @@
 import pytest
 import voluptuous as vol
 
-from custom_components.localshift.config_flow.schemas import (
+from custom_components.localshift.flow.schemas import (
     build_pricing_schema,
     build_pricing_source_schema,
     build_solcast_schema,

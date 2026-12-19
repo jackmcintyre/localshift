@@ -216,7 +216,7 @@ score = 0.50 × cost_score
 
 ## Config Flow / Integration Changes
 
-**Modifying `config_flow/` or integration options.**
+**Modifying `flow/` (re-exported by `config_flow.py`) or integration options.**
 
 ### Must Read
 - **[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)** — Development patterns
