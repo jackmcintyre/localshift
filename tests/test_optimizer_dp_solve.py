@@ -469,10 +469,16 @@ def test_dp_planner_runtime_budget(multi_slots):
     # Run 20 times and collect timings
     times = []
     for _ in range(20):
-        start = time.monotonic()
+        start = time.thread_time()
         planner.plan(inputs)
-        times.append(time.monotonic() - start)
+        times.append(time.thread_time() - start)
 
+    # CPU time of this thread, not wall time (#1264). The planner is plain
+    # single-threaded Python (no threads, subprocesses or I/O), so CPU time is the
+    # work it does; wall time also counts every moment the scheduler gave the core
+    # to another xdist worker, which pushed this over budget under full-suite load
+    # without any change to the planner. A real slowdown still raises CPU time, so
+    # the budget keeps its signal.
     # p95 of 20 samples is index 18. times[19] is the MAXIMUM — the original index
     # asserted worst-of-20, which is far more sensitive to a single scheduling blip on a
     # shared CI runner than the docstring's "p95" implies.
