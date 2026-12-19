@@ -27,8 +27,10 @@ from custom_components.localshift.const import (
     CONF_SOLCAST_FORECAST_TOMORROW,
     CONF_TESLEMETRY_ALLOW_EXPORT,
     CONF_TESLEMETRY_BACKUP_RESERVE,
+    CONF_TESLEMETRY_BATTERY_POWER,
     CONF_TESLEMETRY_OPERATION_MODE,
     CONF_TESLEMETRY_SOC,
+    CONF_TESLEMETRY_SOLAR_POWER,
 )
 from custom_components.localshift.utils.entity_configs import (
     ENTITY_CONFIG,
@@ -437,6 +439,66 @@ class TestStaleness:
         health = validator.check_entity(CONF_TESLEMETRY_OPERATION_MODE)
 
         # Should be OK, not stale (selects skip staleness)
+        assert health.status == EntityStatus.OK
+
+    @pytest.mark.parametrize(
+        ("config_key", "entity_id"),
+        [
+            (CONF_TESLEMETRY_BATTERY_POWER, "sensor.my_home_battery_power"),
+            (CONF_TESLEMETRY_SOLAR_POWER, "sensor.my_home_solar_power"),
+            (CONF_TESLEMETRY_BACKUP_RESERVE, "number.my_home_backup_reserve"),
+        ],
+    )
+    def test_frozen_battery_inputs_are_stale(
+        self, mock_hass: MagicMock, config_key: str, entity_id: str
+    ) -> None:
+        """#1276: battery power, solar power and reserve go stale like SOC does.
+
+        A failed Teslemetry setup leaves every entity on its last value.
+        """
+        now = dt_util.now()
+        value = "20" if config_key == CONF_TESLEMETRY_BACKUP_RESERVE else "1.2"
+        states = MockStates({
+            entity_id: MockState(
+                entity_id=entity_id,
+                state=value,
+                attributes={},
+                last_changed=now - timedelta(hours=2),
+                last_updated=now - timedelta(hours=2),
+            )
+        })
+        mock_hass.states.get = states.get
+        validator = _create_validator(mock_hass, {config_key: entity_id})
+
+        health = validator.check_entity(config_key)
+
+        assert health.status == EntityStatus.STALE
+
+    def test_idle_battery_with_fresh_report_is_not_stale(
+        self, mock_hass: MagicMock
+    ) -> None:
+        """#1276: an unchanged value is fine while the integration keeps reporting.
+
+        Staleness keys on report age, not on the value moving: a battery idle at a
+        constant SOC rewrites its state every poll, which bumps ``last_reported``.
+        """
+        now = dt_util.now()
+        idle = MockState(
+            entity_id="sensor.my_home_percentage_charged",
+            state="76.0",
+            attributes={},
+            last_changed=now - timedelta(hours=6),
+            last_updated=now - timedelta(hours=6),
+        )
+        idle.last_reported = now - timedelta(seconds=45)
+        states = MockStates({"sensor.my_home_percentage_charged": idle})
+        mock_hass.states.get = states.get
+        validator = _create_validator(
+            mock_hass, {CONF_TESLEMETRY_SOC: "sensor.my_home_percentage_charged"}
+        )
+
+        health = validator.check_entity(CONF_TESLEMETRY_SOC)
+
         assert health.status == EntityStatus.OK
 
     def test_entity_without_staleness_threshold(self, mock_hass: MagicMock) -> None:
