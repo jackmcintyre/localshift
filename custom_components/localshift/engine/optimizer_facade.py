@@ -18,7 +18,7 @@ from ..const import (
 from ..const import BatteryMode as _BatteryMode
 from ..coordinator.data import CoordinatorData
 from ..forecast.solar import get_solar_for_slot_by_interval
-from ..utils.entity_configs import BATTERY_INPUT_KEYS
+from ..utils.entity_configs import stale_battery_inputs
 from .booked_load import active_loads, with_booked_load
 from .core import DPPlanner
 from .optimizer_runner import (
@@ -530,13 +530,7 @@ class OptimizerFacade:
         # #1276: ``success`` only says the solver finished. When the integration
         # feeding the battery inputs has stopped reporting, the plan rests on
         # frozen values, so say so beside it.
-        stale_inputs = sorted(
-            key
-            for key, entry in (data.entity_health or {}).items()
-            if key in BATTERY_INPUT_KEYS
-            and isinstance(entry, dict)
-            and entry.get("status") == "stale"
-        )
+        stale_inputs = stale_battery_inputs(data.entity_health)
         # Written only when something is stale, so a healthy run's summary (and
         # the replay baseline) is unchanged.
         if stale_inputs:

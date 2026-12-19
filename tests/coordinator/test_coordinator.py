@@ -1002,6 +1002,15 @@ class TestAsyncStop:
         coordinator._subscription_manager.stop.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_async_stop_clears_the_stale_inputs_repair(self, coordinator):
+        """#1347: unloading removes the repair issue it may have raised."""
+        coordinator._entity_monitor = MagicMock()
+
+        await coordinator.async_stop()
+
+        coordinator._entity_monitor.clear_stale_inputs_repair.assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_async_stop_clears_cache(self, coordinator):
         """Test that async_stop clears historical cache."""
         # Mock computation engine

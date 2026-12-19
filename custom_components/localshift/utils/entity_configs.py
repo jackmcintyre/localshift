@@ -177,6 +177,18 @@ BATTERY_INPUT_KEYS: frozenset[str] = frozenset({
     CONF_TESLEMETRY_SOLAR_POWER,
 })
 
+
+def stale_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
+    """Return the sorted battery input keys whose health status is ``stale``."""
+    return sorted(
+        key
+        for key, entry in (entity_health or {}).items()
+        if key in BATTERY_INPUT_KEYS
+        and isinstance(entry, dict)
+        and entry.get("status") == "stale"
+    )
+
+
 # Age of the last report, not of the last value change: HA bumps ``last_reported``
 # on every state write, so an idle battery on a constant SOC is not stale. 30 minutes
 # is the SOC threshold already in use, far above the ~30 s live_status write interval.

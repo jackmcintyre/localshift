@@ -563,6 +563,10 @@ class LocalShiftCoordinator:
         # Save every store before the coordinator goes (Issue #1142)
         await self._final_save("unload")
 
+        # #1347: the repair issue describes a running integration.
+        if self._entity_monitor is not None:
+            self._entity_monitor.clear_stale_inputs_repair()
+
         # (backlog-med-004) Clean up historical load cache on shutdown
         if self._computation_engine is not None:
             self._computation_engine.clear_historical_cache()
