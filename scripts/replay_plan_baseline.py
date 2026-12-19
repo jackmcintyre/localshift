@@ -179,11 +179,23 @@ STRICT_SWITCHES: dict[str, bool] = {
     "allow_dw_entry_under_target": False,
     "demand_window_block": True,
 }
+# The house runs allow_dw_entry_under_target ON, with the accuracy tracker. The
+# live_like arm is the only one with the tracker, so it carries the switch too
+# (#1291): otherwise no (capture, arm) pair has both, and a change to
+# can_solar_reach_target passes as "plans identical". "strict" keeps it off.
+LIVE_LIKE_OVERRIDES: dict[str, Any] = {
+    **STRICT_OVERRIDES,
+    "allow_dw_entry_under_target": True,
+}
+LIVE_LIKE_SWITCHES: dict[str, bool] = {
+    **STRICT_SWITCHES,
+    "allow_dw_entry_under_target": True,
+}
 LIVE_LIKE = "live_like"
 ARMS: dict[str, tuple[dict[str, Any], dict[str, bool]]] = {
     "captured": ({}, {}),
     "strict": (STRICT_OVERRIDES, STRICT_SWITCHES),
-    LIVE_LIKE: (STRICT_OVERRIDES, STRICT_SWITCHES),
+    LIVE_LIKE: (LIVE_LIKE_OVERRIDES, LIVE_LIKE_SWITCHES),
 }
 
 # --------------------------------------------------------------------------
