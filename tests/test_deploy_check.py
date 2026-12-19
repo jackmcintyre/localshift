@@ -7,7 +7,7 @@ breaking exactly one thing fails exactly that check.
 import copy
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -771,9 +771,7 @@ def test_compiled_older_than_source_fails(tmp_path):
 def _stamp(comp, when, suffix="+00:00"):
     (comp / "BUILD").mkdir()
     iso = datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    (comp / "BUILD" / "build.json").write_text(
-        json.dumps({"build_time": iso + suffix})
-    )
+    (comp / "BUILD" / "build.json").write_text(json.dumps({"build_time": iso + suffix}))
 
 
 def test_compiled_before_copy_fails_only_when_recompile_expected(tmp_path):
@@ -832,9 +830,13 @@ def test_compiled_restart_before_copy_fails(tmp_path):
 
 
 def test_compiled_without_stamp_relies_on_source_comparison(tmp_path):
-    old = _component(tmp_path / "a", RESTART.timestamp() - 5000, RESTART.timestamp() - 4000)
+    old = _component(
+        tmp_path / "a", RESTART.timestamp() - 5000, RESTART.timestamp() - 4000
+    )
     assert dc.check_compiled(old, RESTART, expect_recompile=True).ok
-    stale = _component(tmp_path / "b", RESTART.timestamp() + 50, RESTART.timestamp() - 4000)
+    stale = _component(
+        tmp_path / "b", RESTART.timestamp() + 50, RESTART.timestamp() - 4000
+    )
     assert not dc.check_compiled(stale, RESTART, expect_recompile=True).ok
 
 
@@ -1778,3 +1780,147 @@ def test_wait_restart_a_no_after_the_restart_still_fails():
         clock=clock,
     )
     assert reason is not None and "API went down" in reason
+
+
+# ---------------------------------------------------------------------------
+# #1268: operator edits and same-window DW entry moves
+# ---------------------------------------------------------------------------
+
+# The test log's first line is 10:08:02, the restart. Baseline 10:00.
+BASELINE_AT = datetime(2026, 10, 14, 10, 0, 0).astimezone()
+EDIT_BETWEEN = datetime(2026, 10, 14, 10, 4, 0).astimezone()
+EDIT_BEFORE_BASELINE = datetime(2026, 10, 14, 9, 30, 0).astimezone()
+EDIT_AFTER_RESTART = datetime(2026, 10, 14, 10, 15, 0).astimezone()
+
+
+def _dw_pair(before_soc, after_soc):
+    before, after = _dump(), _dump()
+    before[dc.SUMMARY]["attributes"]["dw_entry_soc_pct"] = before_soc
+    after[dc.SUMMARY]["attributes"]["dw_entry_soc_pct"] = after_soc
+    return before, after
+
+
+def _dw_run(before_soc, after_soc, modified_at=None):
+    before, after = _dw_pair(before_soc, after_soc)
+    checks = _run(
+        before=before,
+        after=after,
+        baseline_at=BASELINE_AT,
+        config_modified_at=modified_at,
+    )
+    return next(c for c in checks if c.name == "projected DW entry")
+
+
+def test_dw_entry_rise_passes_with_no_input_change():
+    check = _dw_run(73.0, 97.43)
+    assert check.ok and "rise, informational" in check.detail
+
+
+def test_dw_entry_drop_within_tolerance_passes():
+    assert _dw_run(98.0, 98.0 - dc.DW_ENTRY_TOLERANCE_PCT).ok
+
+
+def test_dw_entry_drop_beyond_tolerance_with_no_input_change_fails():
+    check = _dw_run(100.0, 73.0)
+    assert not check.ok and "drop beyond" in check.detail
+
+
+def test_dw_entry_drop_beyond_tolerance_after_a_switch_flip_is_informational():
+    check = _dw_run(100.0, 73.0, modified_at=EDIT_BETWEEN)
+    assert check.ok and "drop, informational" in check.detail
+
+
+@pytest.mark.parametrize(
+    "modified_at",
+    [None, EDIT_BEFORE_BASELINE, EDIT_AFTER_RESTART],
+    ids=["no-timestamp", "before-the-baseline", "after-the-restart"],
+)
+def test_dw_entry_drop_without_a_provable_edit_still_fails(modified_at):
+    assert not _dw_run(100.0, 73.0, modified_at=modified_at).ok
+
+
+def _config_run(modified_at, *, declared=None):
+    before, after = _dump(), _dump()
+    after[dc.SUMMARY]["attributes"]["config_options"]["max_pre_charge_price"] = 0.25
+    before[dc.SUMMARY]["attributes"]["config_options"]["max_pre_charge_price"] = 0.2
+    checks = _run(
+        before=before,
+        after=after,
+        baseline_at=BASELINE_AT,
+        config_modified_at=modified_at,
+        expected_config=declared,
+    )
+    return next(c for c in checks if c.name == "config_options identical")
+
+
+def test_undeclared_change_after_the_baseline_is_informational():
+    check = _config_run(EDIT_BETWEEN)
+    assert check.ok
+    assert "informational, not declared" in check.detail
+    assert "max_pre_charge_price 0.2->0.25" in check.detail
+
+
+@pytest.mark.parametrize(
+    "modified_at",
+    [None, EDIT_BEFORE_BASELINE, EDIT_AFTER_RESTART],
+    ids=["no-timestamp", "old-timestamp", "after-the-restart"],
+)
+def test_undeclared_change_without_a_provable_edit_fails(modified_at):
+    assert not _config_run(modified_at).ok
+
+
+def test_a_declared_change_with_the_wrong_values_still_fails_despite_an_edit():
+    declared = {"max_pre_charge_price": (0.2, 0.3)}
+    check = _config_run(EDIT_BETWEEN, declared=declared)
+    assert not check.ok and "declared" in check.detail
+
+
+def test_edit_evidence_needs_every_time():
+    assert dc.operator_edit_evidence(BASELINE_AT, NOW, EDIT_BETWEEN)
+    assert dc.operator_edit_evidence(None, NOW, EDIT_BETWEEN) is None
+    assert dc.operator_edit_evidence(BASELINE_AT, None, EDIT_BETWEEN) is None
+    assert dc.operator_edit_evidence(BASELINE_AT, NOW, None) is None
+
+
+def test_dump_time_reads_pulled_at(tmp_path):
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"meta": {"pulled_at": "2026-10-14T00:00:00+00:00"}}))
+    assert dc.dump_time(good) == datetime(2026, 10, 14, tzinfo=UTC)
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"groups": {}}))
+    assert dc.dump_time(bad) is None
+    assert dc.dump_time(tmp_path / "missing.json") is None
+
+
+def test_the_config_entry_read_is_a_get_and_failures_read_as_no_proof(monkeypatch):
+    import urllib.request
+
+    seen = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps([{"modified_at": 1_700_000_000.0}]).encode()
+
+    def fake_urlopen(req, timeout=0):
+        seen.append(req)
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("HA_URL", "http://ha.invalid:8123")
+    monkeypatch.setenv("HA_TOKEN", "t")
+    got = dc.fetch_config_entry_modified()
+    assert got is not None and got.timestamp() == 1_700_000_000.0
+    assert seen[0].get_method() == "GET"
+    assert "/api/config/config_entries/entry" in seen[0].full_url
+
+    def boom(req, timeout=0):
+        raise OSError("down")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    assert dc.fetch_config_entry_modified() is None
