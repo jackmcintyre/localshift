@@ -445,6 +445,7 @@ class TestHandleFastTick:
 
         # Mock state machine
         coordinator._state_machine = MagicMock()
+        coordinator._state_machine.startup_grace_until = None
 
         # Mock price update time to avoid MagicMock comparison with timedelta
         coordinator._last_price_update = datetime(2026, 2, 16, 11, 0, 0)
@@ -491,6 +492,7 @@ class TestHandleFastTick:
 
         # Mock state machine
         coordinator._state_machine = MagicMock()
+        coordinator._state_machine.startup_grace_until = None
 
         # Mock price update time to avoid MagicMock comparison with timedelta
         coordinator._last_price_update = datetime(2026, 2, 16, 11, 0, 0, tzinfo=UTC)

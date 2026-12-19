@@ -94,7 +94,7 @@ class TickScheduler:
         self._accumulate_costs()
 
         # Skip evaluation dispatch during startup grace period
-        if self._is_in_startup_grace():
+        if self._is_in_startup_grace(now):
             _LOGGER.debug(
                 "Skipping state machine evaluation during startup grace period"
             )
@@ -133,7 +133,7 @@ class TickScheduler:
             self._coordinator.entity_monitor.read_all_external_state()
 
         # Skip expensive operations during startup grace period
-        if self._is_in_startup_grace():
+        if self._is_in_startup_grace(now):
             _LOGGER.debug("Skipping medium tick operations during startup grace period")
             return
 
@@ -308,16 +308,20 @@ class TickScheduler:
             self._coordinator.data
         )
 
-    def _is_in_startup_grace(self) -> bool:
-        """Check if we're still in the startup grace period.
+    def _is_in_startup_grace(self, now: datetime) -> bool:
+        """Check if the startup grace period is still running at ``now``.
 
-        Returns True if the state machine has an active startup grace period,
-        False otherwise. Used to skip expensive operations during initialization
-        when entities may not be populated yet (Issue #551).
+        True while the state machine's grace deadline is in the future. The
+        deadline is only cleared from inside an evaluation, so an expired but
+        uncleared one must count as over: otherwise this gate keeps the tick from
+        ever dispatching the evaluation that would clear it (#1292). Used to skip
+        expensive operations during initialization when entities may not be
+        populated yet (Issue #551).
         """
         if self._coordinator.state_machine is None:
             return True
-        return self._coordinator.state_machine.startup_grace_until is not None
+        until = self._coordinator.state_machine.startup_grace_until
+        return until is not None and now < until
 
     def _accumulate_costs(self) -> None:
         """Accumulate per-minute energy costs from current power and price."""

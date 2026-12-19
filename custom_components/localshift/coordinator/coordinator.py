@@ -190,7 +190,8 @@ class LocalShiftCoordinator:
         """
         if self._state_machine is None:
             return True
-        return self._state_machine.startup_grace_until is not None
+        until = self._state_machine.startup_grace_until
+        return until is not None and dt_util.now() < until
 
     # ------------------------------------------------------------------
     # Sub-object accessors (public API for TickScheduler)
