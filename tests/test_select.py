@@ -92,6 +92,7 @@ class TestBatteryModeSelect:
         mock_coordinator.get_switch_state.return_value = False
         mock_entry.options = {"manual_battery_mode": "self_consumption"}
         select = BatteryModeSelect(mock_coordinator, mock_entry)
+        select._manual_pick_active = True
 
         assert select.current_option == "self_consumption"
 
@@ -110,8 +111,74 @@ class TestBatteryModeSelect:
         mock_coordinator.get_switch_state.return_value = False
         mock_entry.options = {"manual_battery_mode": "grid_charging"}
         select = BatteryModeSelect(mock_coordinator, mock_entry)
+        # A restart with automation off keeps the persisted pick in force.
+        select._manual_pick_active = True
 
         assert select.current_option == "grid_charging"
+
+    def test_switching_automation_off_keeps_showing_the_held_mode(
+        self, mock_coordinator, mock_entry
+    ):
+        """#1281: a stored manual pick from earlier must not resurface.
+
+        Turning automation off sends nothing to the battery, so it keeps the mode
+        the automation last held; the select must keep showing that.
+        """
+        mock_entry.options = {"manual_battery_mode": "boost_charging"}
+        select = BatteryModeSelect(mock_coordinator, mock_entry)
+        mock_coordinator.get_switch_state.return_value = True
+        mock_coordinator.data.active_mode = BatteryMode.GRID_CHARGING
+        assert select.current_option == "grid_charging"
+
+        mock_coordinator.get_switch_state.return_value = False
+        mock_coordinator.data.active_mode = BatteryMode.MANUAL
+
+        assert select.current_option == "grid_charging"
+
+    def test_automation_off_with_nothing_held_shows_no_mode(
+        self, mock_coordinator, mock_entry
+    ):
+        """#1281: with no pick and nothing seen while on, report none, not a stale pick."""
+        mock_entry.options = {"manual_battery_mode": "boost_charging"}
+        mock_coordinator.get_switch_state.return_value = False
+        select = BatteryModeSelect(mock_coordinator, mock_entry)
+
+        assert select.current_option is None
+
+    @pytest.mark.asyncio
+    async def test_manual_pick_is_shown_while_automation_stays_off(
+        self, mock_coordinator, mock_entry
+    ):
+        """#1281: a pick made now is still what the select shows."""
+        mock_coordinator.get_switch_state.return_value = True
+        mock_coordinator.data.active_mode = BatteryMode.GRID_CHARGING
+        select = BatteryModeSelect(mock_coordinator, mock_entry)
+        select.hass = MagicMock()
+        select.async_write_ha_state = MagicMock()
+        select._context = MagicMock(user_id="u1")
+        assert select.current_option == "grid_charging"
+
+        mock_coordinator.get_switch_state.return_value = False
+        await select.async_select_option("boost_charging")
+
+        assert select.current_option == "boost_charging"
+
+    def test_pick_does_not_outlive_automation_coming_back_on(
+        self, mock_coordinator, mock_entry
+    ):
+        """#1281: after automation is on and off again, the old pick is not shown."""
+        mock_coordinator.get_switch_state.return_value = False
+        mock_entry.options = {"manual_battery_mode": "boost_charging"}
+        select = BatteryModeSelect(mock_coordinator, mock_entry)
+        select._manual_pick_active = True
+        assert select.current_option == "boost_charging"
+
+        mock_coordinator.get_switch_state.return_value = True
+        mock_coordinator.data.active_mode = BatteryMode.SELF_CONSUMPTION
+        assert select.current_option == "self_consumption"
+        mock_coordinator.get_switch_state.return_value = False
+
+        assert select.current_option == "self_consumption"
 
     def test_current_option_returns_actual_mode_when_automation_on(
         self, mock_coordinator, mock_entry
@@ -282,6 +349,7 @@ class TestBatteryModeSelect:
         mock_coordinator.get_switch_state.return_value = False
         mock_entry.options = {"manual_battery_mode": "self_consumption"}
         select = BatteryModeSelect(mock_coordinator, mock_entry)
+        select._manual_pick_active = True
         select._update_count = 59
         select._last_committed_mode = "self_consumption"
         with patch("custom_components.localshift.select._LOGGER") as mock_logger:

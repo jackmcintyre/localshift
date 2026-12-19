@@ -80,6 +80,14 @@ class BatteryModeSelect(SelectEntity):
         self._manual_mode: str = entry.options.get(
             "manual_battery_mode", "self_consumption"
         )
+        # #1281: ``_manual_mode`` is the last stored pick, which can be hours old.
+        # It is shown only while a pick is in force (made this session, or
+        # persisted across a restart with automation off). Otherwise, with
+        # automation off, the select shows ``_held_mode``: the mode last shown
+        # while automation was on, which is what the battery still holds because
+        # switching automation off sends nothing.
+        self._manual_pick_active: bool = False
+        self._held_mode: str | None = None
         self._internal_update: bool = False
         self._last_committed_mode: str | None = None
         self._update_count: int = 0
@@ -96,17 +104,26 @@ class BatteryModeSelect(SelectEntity):
 
         When automation is ON, shows the actual mode from the optimizer
         (SELF_CONSUMPTION, GRID_CHARGING, DEMAND_BLOCK, HOLD, etc.).
-        When automation is OFF, shows the user's manual mode selection.
+        When automation is OFF, shows the user's manual pick while one is in
+        force, otherwise the mode the battery still holds (#1281), or none.
         """
         if self.coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED):
             mode = self.coordinator.data.active_mode
             # Issue #1279: MANUAL is not an option, so HA would show `unknown`.
             # It only lingers here until the planner's next decision replaces
             # it; self consumption is what the select shows before any plan.
-            if mode is not None and mode != BatteryMode.MANUAL:
-                return mode.value
-            return "self_consumption"
-        return self._manual_mode
+            shown = (
+                mode.value
+                if mode is not None and mode != BatteryMode.MANUAL
+                else "self_consumption"
+            )
+            # Automation is running: any earlier manual pick has ended.
+            self._manual_pick_active = False
+            self._held_mode = shown
+            return shown
+        if self._manual_pick_active:
+            return self._manual_mode
+        return self._held_mode
 
     def _is_non_user_reassertion(self, option: str) -> bool:
         """Classify a write as internal restoration rather than a user pick.
@@ -217,6 +234,7 @@ class BatteryModeSelect(SelectEntity):
             return
 
         self._manual_mode = option
+        self._manual_pick_active = True
         if self.coordinator._notification_service is not None:
             await (
                 self.coordinator._notification_service.send_manual_action_notification(
@@ -236,6 +254,8 @@ class BatteryModeSelect(SelectEntity):
         # timeout applies to it too — it is not exempt just because no select
         # write happened this session.
         if not self.coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED):
+            # The persisted pick is the genuine one the user left in force.
+            self._manual_pick_active = True
             self.coordinator.set_manual_override(True, reason="startup_automation_off")
         else:
             self.coordinator.set_manual_override(False, reason="startup_automation_on")
