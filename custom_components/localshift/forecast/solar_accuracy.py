@@ -24,6 +24,13 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 MAX_PERIOD_RECORDS = 1440
+# What the stored forecasts are graded against (Issue #1299): Solcast's median.
+FORECAST_BASIS = "solcast_median"
+# Confidence ceiling while the tracker has too few samples to grade Solcast
+# (after the #1299 reset, and on a fresh install): the raw median runs about
+# 1.15x actual in summer, which under-charges going into the demand window, so
+# stay conservative. Close to the ~0.74 a typical energy-weighted accuracy gives.
+DORMANT_CONFIDENCE_CEILING = 0.7
 BIAS_HALF_LIFE_DAYS = 7.0
 MIN_SOLAR_CORRECTION_SAMPLES = 20
 
@@ -261,6 +268,16 @@ class SolarAccuracyTracker:
                 _LOGGER.debug("No stored solar accuracy data found")
                 return
 
+            # Issue #1299: records written before this marker graded the
+            # confidence-blended forecast, so they under-grade Solcast and
+            # would hold the ceiling low for ~60 days (the record window).
+            # Start the history again rather than carry mis-graded samples.
+            if data.get("forecast_basis") != FORECAST_BASIS:
+                _LOGGER.info(
+                    "Discarding solar accuracy history graded on the blended forecast (#1299)"
+                )
+                return
+
             records_data = data.get("period_records", [])
             for record_data in records_data:
                 try:
@@ -305,6 +322,7 @@ class SolarAccuracyTracker:
 
         try:
             data = {
+                "forecast_basis": FORECAST_BASIS,
                 "period_records": [r.to_dict() for r in self._period_records],
                 "pending_forecasts": [
                     r.to_dict() for r in self._pending_forecasts.values()
@@ -446,13 +464,16 @@ class SolarAccuracyTracker:
             r.additive_bias for r in records
         ) / len(records)
 
-        mape_sum = 0.0
-        mape_count = 0
+        # Issue #1299: energy-weighted error, sum|f - a| / sum a. A per-period
+        # percentage divides by each period's actual, so small dawn, dusk and
+        # cloudy actuals dominate it (an unbiased median read 107% "MAPE").
+        error_kwh = 0.0
+        actual_kwh = 0.0
         for r in records:
             if r.actual_kwh > 0.01:
-                mape_sum += abs(r.forecast_kwh - r.actual_kwh) / r.actual_kwh * 100
-                mape_count += 1
-        self._metrics.mape = mape_sum / mape_count if mape_count > 0 else 0.0
+                error_kwh += abs(r.forecast_kwh - r.actual_kwh)
+                actual_kwh += r.actual_kwh
+        self._metrics.mape = 100 * error_kwh / actual_kwh if actual_kwh > 0 else 0.0
         self._metrics.accuracy = max(0.0, 100.0 - self._metrics.mape)
 
         by_time: dict[str, list[float]] = defaultdict(list)
@@ -624,12 +645,13 @@ class SolarAccuracyTracker:
     def accuracy_confidence_ceiling(self, low: float = 0.3, high: float = 1.0) -> float:
         """Return a confidence ceiling derived from realized forecast accuracy.
 
-        Returns 1.0 (no cap) when insufficient samples exist (dormant until
-        MIN_SOLAR_CORRECTION_SAMPLES = 20 periods are recorded).
+        Returns DORMANT_CONFIDENCE_CEILING (capped at ``high``) while
+        insufficient samples exist (until MIN_SOLAR_CORRECTION_SAMPLES = 20
+        periods are recorded).
         Once active, maps accuracy% to a ceiling: <=50% → low, linear to 1.0 at >=85%.
         """
         if not self.has_sufficient_samples():
-            return 1.0
+            return min(high, DORMANT_CONFIDENCE_CEILING)
         accuracy = self._metrics.accuracy  # 0-100 scale
         if accuracy <= 50.0:
             return low

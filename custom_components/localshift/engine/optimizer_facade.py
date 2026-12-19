@@ -199,6 +199,18 @@ class OptimizerFacade:
             if not self._is_backfillable_period_start(period_start):
                 continue
 
+            # Issue #1299: grade Solcast's own median, not slot.solar_kwh, which
+            # build_slots has already blended toward P10 by the confidence the
+            # tracker's accuracy sets. Grading the blend made the discount
+            # grade itself and latch the ceiling low. Without Solcast entries
+            # (tests, no data) the slot value is all there is.
+            forecast_kwh = (
+                get_solar_for_slot_by_interval(
+                    all_solcast, period_start, 30, confidence=1.0
+                )
+                if all_solcast
+                else slot.solar_kwh
+            )
             forecast_p10_kwh = (
                 get_solar_for_slot_by_interval(
                     all_solcast, period_start, 30, confidence=0.0
@@ -208,7 +220,7 @@ class OptimizerFacade:
             )
             self._solar_accuracy_tracker.record_forecast(
                 period_start=period_start,
-                forecast_kwh=slot.solar_kwh,
+                forecast_kwh=forecast_kwh,
                 weather_condition=weather_condition,
                 is_boost=is_boost,
                 forecast_p10_kwh=forecast_p10_kwh,

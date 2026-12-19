@@ -396,6 +396,70 @@ def test_record_forecasts_for_slots_passes_boost_flag():
     )
 
 
+def test_median_grades_higher_than_blend_on_realistic_spread():
+    """Issue #1299: the slot carries the P10-blended forecast at low confidence,
+    but the tracker is graded on Solcast's median, so an honest median reads
+    well above the blend. The mix includes dawn/dusk periods whose small
+    actuals would make a per-period percentage meaningless: the metric is
+    energy-weighted, so they carry their share of the energy only."""
+    from unittest.mock import patch
+
+    from custom_components.localshift.forecast import solar_accuracy as sa
+    from custom_components.localshift.forecast.solar import (
+        get_solar_for_slot_by_interval,
+    )
+
+    def make(name):
+        with patch.object(sa, "Store", MagicMock()):
+            return sa.SolarAccuracyTracker(MagicMock(), name)
+
+    low_confidence = 0.3
+    first = datetime(2026, 1, 15, 0, 0, tzinfo=UTC)
+    solcast, slots, actuals = [], [], {}
+    for n in range(30):  # 20 midday periods, 10 dawn/dusk periods
+        start = first + timedelta(minutes=30 * n)
+        midday = n % 3 != 0
+        median = 2.0 if midday else 0.3
+        solcast.append(
+            {
+                "period_start": start,
+                "pv_estimate": median * 2,  # kW over the half hour
+                "pv_estimate10": median * 2 * 0.25,
+            }
+        )
+        slots.append(
+            SimpleNamespace(
+                solar_kwh=get_solar_for_slot_by_interval(
+                    [solcast[-1]], start, 30, low_confidence
+                ),
+                timestamp_iso=start.isoformat(),
+                slot_interval_minutes=30,
+            )
+        )
+        # Midday is +-10% of the median; dawn/dusk comes in far under it.
+        actuals[start] = median * (0.9 if n % 2 else 1.1) if midday else 0.05
+
+    graded_on_median = make("median")
+    facade = OptimizerFacade(slot_builder_cls=_StubSlotBuilder)
+    facade.set_solar_accuracy_tracker(graded_on_median)
+    facade._record_forecasts_for_slots(slots, "sunny", all_solcast=solcast)
+
+    graded_on_blend = make("blend")
+    for slot in slots:
+        graded_on_blend.record_forecast(
+            datetime.fromisoformat(slot.timestamp_iso), slot.solar_kwh, "sunny"
+        )
+    for start, actual in actuals.items():
+        graded_on_median.backfill_actual(start, actual)
+        graded_on_blend.backfill_actual(start, actual)
+
+    assert graded_on_median.metrics.sample_count == 30
+    assert graded_on_median.metrics.accuracy > 80.0
+    assert graded_on_blend.metrics.accuracy < 60.0
+    assert graded_on_median.accuracy_confidence_ceiling() > 0.9
+    assert graded_on_blend.accuracy_confidence_ceiling() == pytest.approx(0.3)
+
+
 def test_record_forecasts_for_slots_captures_p10_energy():
     """Issue #916: with all_solcast provided, each recorded slot also carries
     the pure-P10 energy (confidence=0.0 blend) so the tracker can learn the

@@ -8,6 +8,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.localshift.forecast.solar_accuracy import (
     BIAS_HALF_LIFE_DAYS,
+    DORMANT_CONFIDENCE_CEILING,
     MAX_PERIOD_RECORDS,
     SolarAccuracyTracker,
     SolarBiasMetrics,
@@ -655,6 +656,21 @@ class TestSolarAccuracyTracker:
         corrected = tracker.apply_bias_correction(0.2, "morning", "sunny", "summer")
         assert corrected == pytest.approx(0.1, rel=0.1)
 
+    def test_accuracy_is_energy_weighted(self, tracker):
+        """Issue #1299: a tiny dawn actual does not dominate the error."""
+        base = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
+        for n in range(20):  # 20 exact midday periods, 2 kWh each
+            ts = base + timedelta(minutes=30 * n)
+            tracker.record_forecast(ts, 2.0, "sunny")
+            tracker.backfill_actual(ts, 2.0)
+        dawn = base + timedelta(hours=12)
+        tracker.record_forecast(dawn, 0.3, "sunny")
+        tracker.backfill_actual(dawn, 0.02)  # 1400% over per-period
+
+        # |0.3 - 0.02| / (40 + 0.02) = 0.7% of the energy, not a 1400% outlier.
+        assert tracker.metrics.mape == pytest.approx(0.28 / 40.02 * 100)
+        assert tracker.metrics.accuracy > 99.0
+
     @pytest.mark.asyncio
     async def test_async_load_no_data(self, tracker, mock_hass):
         """Test async_load with no stored data."""
@@ -672,6 +688,7 @@ class TestSolarAccuracyTracker:
         mock_store = MagicMock()
         mock_store.async_load = AsyncMock(
             return_value={
+                "forecast_basis": "solcast_median",
                 "period_records": [
                     {
                         "period_start": "2026-01-15T10:00:00+00:00",
@@ -705,6 +722,60 @@ class TestSolarAccuracyTracker:
         assert tracker._metrics.additive_bias_by_time == {"morning": pytest.approx(0.5)}
 
     @pytest.mark.asyncio
+    async def test_async_load_discards_history_graded_on_blended_forecast(
+        self, tracker, mock_hass
+    ):
+        """Issue #1299: records without the median marker are not carried over."""
+        mock_store = MagicMock()
+        mock_store.async_load = AsyncMock(
+            return_value={
+                "period_records": [
+                    {
+                        "period_start": "2026-01-15T10:00:00+00:00",
+                        "forecast_kwh": 1.0,
+                        "actual_kwh": 2.4,
+                        "weather_condition": "sunny",
+                        "time_of_day": "morning",
+                        "season": "summer",
+                    }
+                ],
+                "pending_forecasts": [
+                    {
+                        "period_start": "2026-01-15T11:00:00+00:00",
+                        "forecast_kwh": 1.0,
+                        "actual_kwh": 0.0,
+                        "weather_condition": "sunny",
+                        "time_of_day": "morning",
+                        "season": "summer",
+                    }
+                ],
+                "metrics": {"sample_count": 1326, "accuracy": 41.4},
+            }
+        )
+        tracker._store = mock_store
+
+        await tracker.async_load()
+
+        assert len(tracker._period_records) == 0
+        assert len(tracker._pending_forecasts) == 0
+        assert tracker._metrics.sample_count == 0
+        assert tracker.accuracy_confidence_ceiling() == DORMANT_CONFIDENCE_CEILING
+
+    @pytest.mark.asyncio
+    async def test_async_save_writes_forecast_basis(self, tracker, mock_hass):
+        """Saved data carries the marker that lets the next load keep it."""
+        mock_store = MagicMock()
+        mock_store.async_save = AsyncMock()
+        tracker._store = mock_store
+        tracker._save_pending = True
+
+        await tracker.async_save()
+
+        assert mock_store.async_save.call_args.args[0]["forecast_basis"] == (
+            "solcast_median"
+        )
+
+    @pytest.mark.asyncio
     async def test_async_load_with_bad_record(self, tracker, mock_hass, caplog):
         """Test async_load handles corrupted records gracefully."""
         import logging
@@ -712,6 +783,7 @@ class TestSolarAccuracyTracker:
         mock_store = MagicMock()
         mock_store.async_load = AsyncMock(
             return_value={
+                "forecast_basis": "solcast_median",
                 "period_records": [
                     {"invalid": "data"},  # This will cause an error
                 ],
@@ -1381,12 +1453,18 @@ class TestAccuracyConfidenceCeiling:
         return SolarAccuracyTracker(mock_hass, "test_entry")
 
     def test_accuracy_ceiling_dormant_below_sample_threshold(self, tracker):
-        """Returns 1.0 (no cap) when fewer than MIN_SOLAR_CORRECTION_SAMPLES records exist."""
+        """Fewer than MIN_SOLAR_CORRECTION_SAMPLES records: conservative constant, not 1.0."""
         # tracker fixture starts empty → 0 samples
-        assert tracker.accuracy_confidence_ceiling() == pytest.approx(1.0)
-        assert tracker.accuracy_confidence_ceiling(low=0.2, high=0.9) == pytest.approx(
-            1.0
+        assert tracker.accuracy_confidence_ceiling() == pytest.approx(
+            DORMANT_CONFIDENCE_CEILING
         )
+        # A lower caller cap still wins.
+        assert tracker.accuracy_confidence_ceiling(low=0.2, high=0.5) == pytest.approx(
+            0.5
+        )
+        # Leaves dormancy once enough samples exist.
+        _fill_tracker_with_bias(tracker, forecast=1.0, actual=1.0, count=20)
+        assert tracker.accuracy_confidence_ceiling() == pytest.approx(1.0)
 
     def test_accuracy_ceiling_low_when_poor_accuracy(self, tracker):
         """Returns 'low' param when accuracy is ≤ 50%."""
