@@ -304,6 +304,37 @@ class TestRecovery:
         rig.controller.set_boost_charge.assert_awaited_once()
 
 
+class TestStaleSocRecovery:
+    """#1276: a stale SOC goes through the same fallback and recovery as an outage."""
+
+    @staticmethod
+    def _check(rig: _Rig, soc_status: str) -> None:
+        from custom_components.localshift.state.reader import StateReader
+
+        rig.data.entity_health = {"teslemetry_soc": {"status": soc_status}}
+        reader = StateReader(MagicMock(), MagicMock(), MagicMock())
+        reader.check_automation_ready(rig.data, suppress_warning=True)
+
+    def test_stale_then_fresh_soc_falls_back_then_recovers(self, rig):
+        rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+
+        self._check(rig, "stale")
+        assert rig.data.automation_ready is False
+        rig.tick()
+        rig.tick(CONFIRM)
+        assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+        # A fresh report: not trusted until it has held for the recovery window.
+        self._check(rig, "ok")
+        assert rig.data.automation_ready is True
+        rig.engine.plan_mode = BatteryMode.GRID_CHARGING
+        rig.tick(timedelta(seconds=30))
+        assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+        rig.tick(RECOVERY)
+
+        assert rig.machine._commanded_mode == BatteryMode.GRID_CHARGING
+
+
 class TestFlappingData:
     def test_outage_that_clears_inside_the_window_causes_no_churn(self, rig, caplog):
         rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
