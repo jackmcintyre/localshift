@@ -8,10 +8,12 @@ stand-in.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.localshift.coordinator.tick_scheduler import TickScheduler
+from custom_components.localshift.pricing.provider import missing_price_log_level
 from custom_components.localshift.state.machine import StateMachine
 from custom_components.localshift.utils.validation import IntegrationStatus
 
@@ -100,3 +102,48 @@ def test_medium_tick_still_skips_inside_the_grace():
     _tick(scheduler, "handle_medium_tick", T0 + timedelta(seconds=10))
 
     coordinator.entity_monitor.check_entity_health.assert_not_called()
+
+
+def test_dispatched_evaluation_clears_the_expired_grace():
+    # The tick lets an evaluation through; the real grace handler it reaches
+    # clears the deadline and invalidates the decision fingerprint (#622).
+    machine = _machine()
+    scheduler, coordinator = _scheduler(machine)
+    with patch(NOW_PATH, return_value=T0):
+        machine.set_startup_grace(30)
+    handled: list[bool] = []
+
+    def _evaluate(now: datetime) -> None:
+        with patch.object(machine, "invalidate_decision_fingerprint") as invalidate:
+            data = MagicMock()
+            data.automation_ready = True
+            handled.append(machine._handle_startup_grace_period(data, now))
+            invalidate.assert_called_once()
+
+    coordinator.evaluation_dispatcher.on_fast_tick.side_effect = _evaluate
+
+    _tick(scheduler, "handle_fast_tick", T0 + timedelta(minutes=1))
+
+    assert handled
+    assert machine.startup_grace_until is None
+
+
+def test_missing_price_logs_at_warning_once_the_grace_has_expired(coordinator):
+    # LocalShiftCoordinator._is_in_startup_grace feeds missing_price_log_level.
+    machine = _machine()
+    coordinator._state_machine = machine
+    with patch(NOW_PATH, return_value=T0):
+        machine.set_startup_grace(30)
+    coord_now = "custom_components.localshift.coordinator.coordinator.dt_util.now"
+
+    with patch(coord_now, return_value=T0 + timedelta(seconds=10)):
+        assert (
+            missing_price_log_level(coordinator._is_in_startup_grace) == logging.DEBUG
+        )
+
+    # Expired but never cleared by an evaluation: still WARNING, not DEBUG.
+    with patch(coord_now, return_value=T0 + timedelta(minutes=2)):
+        assert machine.startup_grace_until is not None
+        assert (
+            missing_price_log_level(coordinator._is_in_startup_grace) == logging.WARNING
+        )
