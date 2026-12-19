@@ -78,12 +78,7 @@ def test_in_window_max_never_seeded_with_current_soc():
 
 def test_in_window_max_is_neg_inf_when_no_window_slots():
     config = _config()
-    slots = [
-        s.model_copy(update={"is_demand_window_slot": False})
-        if hasattr(s, "model_copy")
-        else s
-        for s in _drained_slots()
-    ]
+    slots = _drained_slots()
     for s in slots:
         s.is_demand_window_slot = False
     result = _simulate_max_soc_in_demand_window(100.0, slots, config, _BOUNDS)
@@ -101,13 +96,20 @@ def test_no_window_slots_publishes_no_discounted_value():
     assert discounted_in_window_solar_soc(inputs, slots, config, _BOUNDS) is None
 
 
-def test_terminal_shortfall_report_counts_only_in_window_soc():
-    """Full now, floor all window: the report shows the real shortfall, not zero."""
+def test_terminal_shortfall_report_is_zero_when_solar_reaches_target_in_window():
+    """Consistent with solar_capable=True: in-window solar recovers past the target.
+
+    The solver only reports the shortfall branch when solar reaches target inside the
+    window, so the in-window max (not the SOC now) is what the report measures.
+    """
     config = _config()
     slots = _drained_slots()
+    for s in slots[4:]:
+        s.solar_kwh = 10.0  # window slots: net +5 kWh, capped at the charge rate
     inputs = OptimizerInputs(
-        cycle_id="t", config=config, slots=slots, initial_soc_pct=100.0
+        cycle_id="t", config=config, slots=slots, initial_soc_pct=20.0
     )
+    assert can_solar_reach_target(inputs, slots, config, _BOUNDS) is True
     shortfall = DPPlanner()._compute_terminal_shortfall(
         inputs=inputs,
         decisions=[],
@@ -116,4 +118,4 @@ def test_terminal_shortfall_report_counts_only_in_window_soc():
         demand_bounds=_BOUNDS,
         solar_capable=True,
     )
-    assert shortfall == 80.0
+    assert shortfall == 0.0

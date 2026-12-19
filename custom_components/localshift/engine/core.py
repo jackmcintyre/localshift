@@ -2195,8 +2195,9 @@ class DPPlanner:
                 inputs.initial_soc_pct, inputs.slots, config, demand_bounds
             )
 
-            # In-window SOC only (#1270). No window slot at all: fall through to the
-            # SOC the plan enters the window with.
+            # In-window SOC only (#1270). The -inf case (no window slot in the horizon)
+            # is unreachable live: solar_capable is only True with an in-window slot.
+            # Kept as a guard so it falls through to the DW-entry SOC.
             if max_soc_in_dw != float("-inf"):
                 return max(0.0, target - max_soc_in_dw)
 
