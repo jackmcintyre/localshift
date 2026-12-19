@@ -89,8 +89,8 @@ async def test_handle_fast_tick_startup_grace(coordinator):
     coordinator._evaluation_dispatcher = MagicMock()
     coordinator._evaluation_dispatcher.on_fast_tick = MagicMock()
     coordinator._state_machine = MagicMock()
-    coordinator._state_machine.startup_grace_until = (
-        datetime.now()
+    coordinator._state_machine.startup_grace_until = now + timedelta(
+        seconds=30
     )  # Active grace period
     coordinator.data = MagicMock()
 
@@ -162,8 +162,8 @@ async def test_handle_medium_tick_startup_grace(coordinator):
     coordinator._entity_monitor.read_all_external_state = MagicMock()
     coordinator._entity_monitor.check_entity_health = MagicMock()
     coordinator._state_machine = MagicMock()
-    coordinator._state_machine.startup_grace_until = (
-        datetime.now()
+    coordinator._state_machine.startup_grace_until = now + timedelta(
+        seconds=30
     )  # Active grace period
 
     scheduler.handle_medium_tick(now)
@@ -302,21 +302,28 @@ async def test_is_in_startup_grace(coordinator):
     """Test _is_in_startup_grace checks state machine grace period."""
     scheduler = TickScheduler(coordinator)
 
-    # Test when state machine has active grace period
+    now = datetime.now()
+
+    # Test when state machine has active grace period (deadline in the future)
     coordinator._state_machine = MagicMock()
-    coordinator._state_machine.startup_grace_until = datetime.now()
+    coordinator._state_machine.startup_grace_until = now + timedelta(seconds=30)
 
-    assert scheduler._is_in_startup_grace() is True
+    assert scheduler._is_in_startup_grace(now) is True
 
-    # Test when state machine grace period expired
+    # An expired deadline that no evaluation has cleared yet is over (#1292)
+    coordinator._state_machine.startup_grace_until = now - timedelta(seconds=1)
+
+    assert scheduler._is_in_startup_grace(now) is False
+
+    # Test when state machine grace period was cleared
     coordinator._state_machine.startup_grace_until = None
 
-    assert scheduler._is_in_startup_grace() is False
+    assert scheduler._is_in_startup_grace(now) is False
 
     # Test when no state machine
     coordinator._state_machine = None
 
-    assert scheduler._is_in_startup_grace() is True
+    assert scheduler._is_in_startup_grace(now) is True
 
 
 @pytest.mark.asyncio
