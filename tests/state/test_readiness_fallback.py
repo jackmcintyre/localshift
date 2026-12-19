@@ -82,6 +82,7 @@ class _Rig:
             setattr(notifications, name, AsyncMock())
         validator = MagicMock()
         validator.should_allow_automation = MagicMock(return_value=True)
+        validator.should_allow_control_writes = MagicMock(return_value=True)
         validator.status = IntegrationStatus.OK
         validator.errors = []
         validator.warnings = []
@@ -514,7 +515,7 @@ class TestScopeOfTheGate:
 class TestBlockedFallbackWarnsOnce:
     def test_validator_block_retries_quietly_then_lands(self, rig, caplog):
         rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
-        rig.machine.entity_validator.should_allow_automation.return_value = False
+        rig.machine.entity_validator.should_allow_control_writes.return_value = False
         rig.lose_prices()
         with caplog.at_level(logging.WARNING):
             rig.tick()
@@ -524,11 +525,11 @@ class TestBlockedFallbackWarnsOnce:
 
         assert len(_warnings(caplog, "")) == 1
         assert rig.writes == 0
-        rig.machine.entity_validator.should_allow_automation.assert_called_with(
+        rig.machine.entity_validator.should_allow_control_writes.assert_called_with(
             log=False
         )
 
-        rig.machine.entity_validator.should_allow_automation.return_value = True
+        rig.machine.entity_validator.should_allow_control_writes.return_value = True
         rig.tick(timedelta(seconds=60))
         rig.controller.set_self_consumption.assert_awaited_once()
 
@@ -760,3 +761,101 @@ class TestFallbackWaitsForASilentSite:
         rig.controller.set_self_consumption.assert_awaited_once()
         assert rig.writes == 1
         assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+
+class TestFallbackIsNotVetoedByTheInputsThatLostIt:
+    """#1289: price or SOC unavailability must not block the fallback write.
+
+    Judged with the real entity validator. Only a silent site can block it.
+    """
+
+    @staticmethod
+    def _rig_with_real_validator(rig):
+        site = _Site()
+        validator = EntityValidator(site.hass, _SITE_IDS.get)
+        validator.check_all_entities()
+        rig.machine.entity_validator = validator
+        rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+        return site, validator
+
+    @pytest.mark.parametrize(
+        "health_check_inside_window",
+        [
+            pytest.param(True, id="health-check-inside-the-120s-window"),
+            pytest.param(False, id="health-check-after-the-window"),
+        ],
+    )
+    def test_price_outage_lands_the_fallback(self, rig, health_check_inside_window):
+        site, validator = self._rig_with_real_validator(rig)
+        site.states["sensor.general_price"] = "unavailable"
+        site.states["sensor.feed_in_price"] = "unavailable"
+        rig.lose_prices()
+
+        rig.tick()
+        if health_check_inside_window:
+            validator.check_all_entities()
+        rig.tick(CONFIRM)
+        validator.check_all_entities()
+        for _ in range(3):
+            rig.tick(timedelta(minutes=5))
+            validator.check_all_entities()
+
+        rig.controller.set_self_consumption.assert_awaited_once()
+        assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+    def test_unavailable_soc_with_working_controls_lands_the_fallback(self, rig):
+        site, validator = self._rig_with_real_validator(rig)
+        site.states["sensor.site_soc"] = "unavailable"
+        validator.check_all_entities()
+        assert not validator.should_allow_automation(log=False)
+        rig.lose_prices()
+
+        rig.tick()
+        rig.tick(CONFIRM)
+
+        rig.controller.set_self_consumption.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        "control",
+        [
+            "select.site_operation_mode",
+            "number.site_backup_reserve",
+            "select.site_allow_export",
+        ],
+    )
+    def test_a_silent_control_entity_still_blocks_the_write(self, rig, control):
+        site, validator = self._rig_with_real_validator(rig)
+        site.states["sensor.general_price"] = "unavailable"
+        site.states[control] = "unavailable"
+        validator.check_all_entities()
+        assert not validator.should_allow_control_writes(log=False)
+        rig.lose_prices()
+
+        rig.tick()
+        rig.tick(CONFIRM)
+        rig.tick(timedelta(minutes=10))
+
+        assert rig.writes == 0
+        assert rig.machine._commanded_mode == BatteryMode.GRID_CHARGING
+
+    def test_only_the_control_entities_are_judged(self):
+        site = _Site()
+        validator = EntityValidator(site.hass, _SITE_IDS.get)
+        site.states["sensor.general_price"] = "unavailable"
+        site.states["sensor.site_soc"] = "unavailable"
+        validator.check_all_entities()
+
+        assert not validator.should_allow_automation(log=False)
+        assert validator.should_allow_control_writes(log=False)
+
+    def test_the_fallback_that_lands_sends_the_usual_transition_notification(self, rig):
+        site, validator = self._rig_with_real_validator(rig)
+        site.states["sensor.general_price"] = "unavailable"
+        validator.check_all_entities()
+        rig.lose_prices()
+
+        rig.tick()
+        rig.tick(CONFIRM)
+
+        notify = rig.machine._notification_service.send_transition_notification
+        notify.assert_awaited_once()
