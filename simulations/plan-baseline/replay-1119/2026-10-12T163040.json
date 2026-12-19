@@ -4,6 +4,7 @@
  "decision_columns": ["timestamp_iso", "slot_interval_minutes", "action", "reason_code", "predicted_soc_pct", "grid_import_kwh", "grid_export_kwh", "solar_kwh", "consumption_kwh", "buy_price", "sell_price", "export_floor_pct"],
  "arms": {
   "captured": {
+   "cash_cost": -18.848999,
    "commanded_mode": "proactive_export",
    "data": {
     "boost_charge_active": false,
@@ -29,6 +30,7 @@
     "solar_can_reach_target": false,
     "solar_can_reach_target_in_dw": false
    },
+   "horizon_end_soc_kwh": 4.8222,
    "optimizer_result_present": true,
    "result": {
     "can_solar_reach_target": false,
@@ -197,6 +199,7 @@
    ]
   },
   "strict": {
+   "cash_cost": -20.358787,
    "commanded_mode": "proactive_export",
    "data": {
     "boost_charge_active": false,
@@ -222,6 +225,7 @@
     "solar_can_reach_target": false,
     "solar_can_reach_target_in_dw": false
    },
+   "horizon_end_soc_kwh": 5.32035,
    "optimizer_result_present": true,
    "result": {
     "can_solar_reach_target": false,
@@ -390,6 +394,7 @@
    ]
   },
   "live_like": {
+   "cash_cost": -13.593903,
    "commanded_mode": "proactive_export",
    "coverage": {
     "confidence_ceiling_today": 0.424461,
@@ -432,6 +437,7 @@
     "solar_can_reach_target": false,
     "solar_can_reach_target_in_dw": false
    },
+   "horizon_end_soc_kwh": 5.52825,
    "no_grant": {
     "apply_status": "ready_to_apply",
     "commanded_mode": "proactive_export",

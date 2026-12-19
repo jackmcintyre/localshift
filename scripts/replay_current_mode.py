@@ -70,11 +70,7 @@ def _actions(record: dict[str, Any]) -> list[str]:
 
 
 def _cash_cost(record: dict[str, Any]) -> float:
-    return sum(
-        row[_COL["grid_import_kwh"]] * row[_COL["buy_price"]]
-        - row[_COL["grid_export_kwh"]] * row[_COL["sell_price"]]
-        for row in record["decisions"]
-    )
+    return rpb.cash_cost(record["decisions"])
 
 
 def _changes(actions: list[str]) -> int:

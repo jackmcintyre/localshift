@@ -139,7 +139,10 @@ from homeassistant.util import dt as dt_util  # noqa: E402
 from custom_components.localshift.computation_engine import (  # noqa: E402
     ComputationEngine,
 )
-from custom_components.localshift.const import BatteryMode  # noqa: E402
+from custom_components.localshift.const import (  # noqa: E402
+    BATTERY_CAPACITY_KWH,
+    BatteryMode,
+)
 from custom_components.localshift.coordinator import CoordinatorData  # noqa: E402
 from custom_components.localshift.forecast.solar_accuracy import (  # noqa: E402
     SolarAccuracyTracker,
@@ -926,6 +929,30 @@ def replay(scenario: dict[str, Any], arm: str) -> dict[str, Any]:
     return _canonical(record)
 
 
+_COLUMN = {name: i for i, name in enumerate(DECISION_COLUMNS)}
+
+
+def cash_cost(rows: list[list[Any]]) -> float:
+    """Dollars the plan pays the grid: import x buy price less export x sell price.
+
+    Computed from the plan's own slots, so it is the same figure for every arm.
+    ``projected_net_cost`` is the planner's objective, which also carries
+    penalties and terminal terms; this is the bill (#1341).
+    """
+    return sum(
+        row[_COLUMN["grid_import_kwh"]] * row[_COLUMN["buy_price"]]
+        - row[_COLUMN["grid_export_kwh"]] * row[_COLUMN["sell_price"]]
+        for row in rows
+    )
+
+
+def horizon_end_soc_kwh(rows: list[list[Any]]) -> float | None:
+    """Battery energy left at the end of the plan, in kWh (last slot's SOC)."""
+    if not rows:
+        return None
+    return rows[-1][_COLUMN["predicted_soc_pct"]] * BATTERY_CAPACITY_KWH / 100
+
+
 def _record(data: CoordinatorData) -> dict[str, Any]:
     """The plan as it stands on ``data`` now, before anything else runs."""
     result = getattr(data, "optimizer_result", None)
@@ -935,14 +962,17 @@ def _record(data: CoordinatorData) -> dict[str, Any]:
     skip = VOLATILE_KEYS | ECHO_KEYS | DISPLAY_ONLY_KEYS
     # Reduced to plain values here, not by the caller: a later evaluation of
     # the same data must not be able to reach back into this record.
+    rows = _canonical([[d.get(col) for col in DECISION_COLUMNS] for d in decisions])
     return _canonical({
         "optimizer_result_present": result is not None,
+        "cash_cost": cash_cost(rows) if rows else None,
+        "horizon_end_soc_kwh": horizon_end_soc_kwh(rows),
         "commanded_mode": getattr(mode, "value", mode),
         "slot0_action": decisions[0].get("action") if decisions else None,
         "result": {k: v for k, v in (result or {}).items() if k not in skip},
         "summary": {k: v for k, v in summary.items() if k not in skip},
         "data": {name: getattr(data, name, None) for name in DATA_FIELDS},
-        "decisions": [[d.get(col) for col in DECISION_COLUMNS] for d in decisions],
+        "decisions": rows,
     })
 
 
