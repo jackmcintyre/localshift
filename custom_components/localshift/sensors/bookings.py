@@ -13,7 +13,8 @@ class BookingsSensor(LocalShiftSensorBase):
     _attr_unique_id = "localshift_bookings"
     _attr_name = "Bookings"
     _attr_icon = "mdi:washing-machine"
-    _unrecorded_attributes = frozenset({"bookings"})
+    # ``booked_load`` is the debug capture the replay tooling reads (#1257).
+    _unrecorded_attributes = frozenset({"bookings", "booked_load"})
 
     def _live(self) -> list[dict[str, Any]]:
         store = self.coordinator.bookings
@@ -26,4 +27,7 @@ class BookingsSensor(LocalShiftSensorBase):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"bookings": self._live()}
+        return {
+            "bookings": self._live(),
+            "booked_load": getattr(self.coordinator.data, "booked_load_capture", None),
+        }

@@ -458,7 +458,10 @@ def _coordinator_data(payload: dict[str, Any]) -> CoordinatorData:
     ]
     data.target_reached_today = payload.get("target_reached_today", False)
     # Booked loads (#1238) are planner input, so a capture carries them.
-    data.load_bookings = payload.get("bookings", [])
+    # A capture from the live debug attribute carries them as ``booked_load``.
+    data.load_bookings = payload.get("bookings") or (
+        payload.get("booked_load") or {}
+    ).get("bookings", [])
     data.forecast_ready = True
     data.forecast_status = "ready"
     return data
@@ -963,7 +966,11 @@ def _record(data: CoordinatorData) -> dict[str, Any]:
     # Reduced to plain values here, not by the caller: a later evaluation of
     # the same data must not be able to reach back into this record.
     rows = _canonical([[d.get(col) for col in DECISION_COLUMNS] for d in decisions])
+    capture = getattr(data, "booked_load_capture", None)
     return _canonical({
+        # Only when something is booked, so a capture without bookings records
+        # exactly what it did before (#1257).
+        **({"booked_load": capture} if capture else {}),
         "optimizer_result_present": result is not None,
         "cash_cost": cash_cost(rows) if rows else None,
         "horizon_end_soc_kwh": horizon_end_soc_kwh(rows),

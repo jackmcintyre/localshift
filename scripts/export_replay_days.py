@@ -325,6 +325,19 @@ def build_day(url: str, token: str, decision_at: datetime) -> dict[str, Any] | N
     }
 
 
+BOOKINGS = "sensor.localshift_bookings"
+
+
+def live_booked_load(url: str, token: str) -> dict[str, Any] | None:
+    """The booked load LocalShift last handed the planner, read live (#1257).
+
+    The recorder drops it on purpose (unrecorded attribute), so history cannot
+    carry it; only a capture taken now can. None when nothing is booked.
+    """
+    state = api_get(url, token, f"/api/states/{BOOKINGS}")
+    return (state.get("attributes") or {}).get("booked_load") or None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days", type=int, default=10, help="days back (default 10)")
@@ -339,6 +352,14 @@ def main() -> int:
         default="simulations/replay",
         help="output directory (default simulations/replay)",
     )
+    parser.add_argument(
+        "--live-bookings",
+        action="store_true",
+        help=(
+            "also capture today at the current time, carrying the booked load "
+            "LocalShift handed the planner (read live: history cannot hold it)"
+        ),
+    )
     args = parser.parse_args()
 
     url, token = load_credentials()
@@ -347,12 +368,20 @@ def main() -> int:
 
     now = datetime.now(AEST)
     written, skipped = [], []
-    for back in range(1, args.days + 1):
-        target = (now - timedelta(days=back)).replace(
-            hour=args.hour, minute=0, second=0, microsecond=0
-        )
+    for back in range(0 if args.live_bookings else 1, args.days + 1):
+        if back == 0:
+            target = now.replace(second=0, microsecond=0)
+        else:
+            target = (now - timedelta(days=back)).replace(
+                hour=args.hour, minute=0, second=0, microsecond=0
+            )
         day = target.strftime("%Y-%m-%d")
         scenario = build_day(url, token, target)
+        if scenario is not None and back == 0:
+            booked = live_booked_load(url, token)
+            if booked:
+                scenario["input"]["booked_load"] = booked
+                scenario["input"]["bookings"] = booked["bookings"]
         if scenario is None:
             skipped.append(day)
             print(f"  skip {day}: inputs not retained")
