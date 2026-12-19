@@ -89,6 +89,8 @@ only ``enabled: False`` and the entity that disabled it.
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..const import (
     SPIKE_EXPORT_OUTLIER_FACTOR,
     SPIKE_EXPORT_REBUY_LOOKAHEAD_HOURS,
@@ -146,6 +148,47 @@ def _rebuy(slots: list[SlotContext], first: int) -> tuple[float, int] | None:
     return best
 
 
+def _judge(slots: list[SlotContext], config: OptimizerConfig) -> dict[str, Any]:
+    """Judge slot 0 against the spike tests. Ignores the kill switch.
+
+    ``slots`` must not be empty.
+    """
+    slot = slots[0]
+    median = _median_buy_price(slots)
+    round_trip = config.charge_efficiency * config.discharge_efficiency
+    spike_floor = median * SPIKE_EXPORT_OUTLIER_FACTOR if median is not None else None
+    margin = max(0.0, config.export_price_margin)
+    spike_end = _end_of_spike(slots, spike_floor)
+    rebuy = _rebuy(slots, spike_end)
+    # The dearest sell price in the rest of the same spike: selling now is not
+    # admitted while a later interval of it pays more.
+    later_spike_sell = max((s.sell_price for s in slots[1:spike_end]), default=None)
+
+    min_sell: float | None = None
+    if rebuy is not None and spike_floor is not None and round_trip > 0:
+        min_sell = max(
+            spike_floor, rebuy[0] / round_trip + margin, later_spike_sell or 0.0
+        )
+    admitted = min_sell is not None and slot.sell_price >= min_sell
+    return {
+        "admitted": admitted,
+        "median": median,
+        "spike_floor": spike_floor,
+        "later_spike_sell": later_spike_sell,
+        "min_sell": min_sell,
+        "rebuy": rebuy,
+    }
+
+
+def is_confirmed_spike(slots: list[SlotContext], config: OptimizerConfig) -> bool:
+    """True when slot 0 passes the spike admission tests, whatever the kill switch.
+
+    The export floor's demand-window cover is released for such a slot (#1275,
+    #1119). Only slot 0 can be a confirmed spike.
+    """
+    return bool(slots) and bool(_judge(slots, config)["admitted"])
+
+
 def apply_spike_export_admission(
     slots: list[SlotContext], config: OptimizerConfig
 ) -> None:
@@ -170,22 +213,13 @@ def apply_spike_export_admission(
         return
 
     slot = slots[0]
-    median = _median_buy_price(slots)
-    round_trip = config.charge_efficiency * config.discharge_efficiency
-    spike_floor = median * SPIKE_EXPORT_OUTLIER_FACTOR if median is not None else None
-    margin = max(0.0, config.export_price_margin)
-    spike_end = _end_of_spike(slots, spike_floor)
-    rebuy = _rebuy(slots, spike_end)
-    # The dearest sell price in the rest of the same spike: selling now is not
-    # admitted while a later interval of it pays more.
-    later_spike_sell = max((s.sell_price for s in slots[1:spike_end]), default=None)
-
-    min_sell: float | None = None
-    if rebuy is not None and spike_floor is not None and round_trip > 0:
-        min_sell = max(
-            spike_floor, rebuy[0] / round_trip + margin, later_spike_sell or 0.0
-        )
-    admitted = min_sell is not None and slot.sell_price >= min_sell
+    verdict = _judge(slots, config)
+    admitted = verdict["admitted"]
+    median = verdict["median"]
+    spike_floor = verdict["spike_floor"]
+    later_spike_sell = verdict["later_spike_sell"]
+    min_sell = verdict["min_sell"]
+    rebuy = verdict["rebuy"]
     slot.spike_export_admitted = admitted
 
     def _rounded(value: float | None) -> float | None:

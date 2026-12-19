@@ -224,9 +224,13 @@ class TestRealInputsThroughTheEngine:
         assert out["slot0_price"]["live_sell"] == pytest.approx(24.2284, abs=1e-4)
 
     def test_1625_plan_does_not_export_into_a_36c_interval(self):
-        # main: slot-0 sell $2.69 -> export_proactive. Confirmed price: 36c.
-        assert _replay("2026-10-12T162550", "before")["action"] == "export_proactive"
-
+        # main fed the stale $2.69 sell into slot 0; the fix feeds the confirmed
+        # 36c. The action alone no longer tells them apart: the demand-window
+        # cover (#1275) holds that energy either way, so the slot-0 price is the
+        # counterfactual.
+        assert _replay("2026-10-12T162550", "before")["sell"] == pytest.approx(
+            2.6864, abs=1e-4
+        )
         out = _replay("2026-10-12T162550")
 
         assert out["sell"] == pytest.approx(0.3572, abs=1e-4)

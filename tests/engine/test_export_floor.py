@@ -263,3 +263,130 @@ def test_planner_publishes_the_current_floor():
     config = _config()
     _plan(config)
     assert config.export_floor_pct_now > 5.0
+
+
+# ---------------------------------------------------------------------------
+# Demand window cover (#1275)
+# ---------------------------------------------------------------------------
+
+
+def _window_evening(prices: list[float], window_from: int, window_to: int):
+    """``_evening`` with slots ``window_from`` to ``window_to - 1`` in the window."""
+    slots = _evening(prices)
+    for s in slots[window_from:window_to]:
+        s.is_demand_window_slot = True
+    return slots
+
+
+def test_floor_covers_demand_window_tail_below_the_price_bar():
+    # Median is 0.20: slots 1-2 are elevated, the window's last two slots are
+    # not, so the price-based floor falls to the minimum at slot 2 while the
+    # window still has two slots to run.
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
+    slots = _window_evening(prices, window_from=0, window_to=5)
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+
+    # Slot 2 must leave slots 3-4 (0.5 kWh each) with the margin on 10 kWh.
+    assert floors[2] == pytest.approx(5.0 + 1.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+    # Nothing left once the window's last slot is reached.
+    assert floors[4] == pytest.approx(5.0)
+    # Outside the window nothing changes.
+    assert floors[5:] == [5.0] * 5
+
+
+def test_window_cover_ignores_solar_surplus_and_counts_only_the_deepest_deficit():
+    prices = [0.20] * 8
+    slots = _window_evening(prices, window_from=0, window_to=6)
+    # Slots 1-2 are a 0.5 kWh deficit each, slots 3-4 a 1.0 kWh solar surplus.
+    for i in (3, 4):
+        slots[i].solar_kwh = 1.5
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    # Slot 0 sees a running deficit peaking at 1.0 kWh, not 0.5 x 5.
+    assert floors[0] == pytest.approx(5.0 + 1.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+
+
+def test_window_cover_is_not_released_by_a_high_sell_price():
+    # Sell 0.63 against later in-window buys of 0.28: the price part would
+    # release, the window cover must not.
+    prices = [0.20, 0.73, 0.73, 0.28, 0.28, 0.20, 0.20, 0.20, 0.20, 0.20]
+    slots = _window_evening(prices, window_from=0, window_to=5)
+    slots[2].sell_price = 0.63
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[2] == pytest.approx(5.0 + 1.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+
+
+def test_window_cover_applies_when_the_median_price_is_not_positive():
+    slots = _window_evening([0.0] * 10, window_from=0, window_to=5)
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[0] == pytest.approx(5.0 + 2.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+    assert floors[4] == pytest.approx(5.0)
+    assert floors[5:] == [5.0] * 5
+
+
+def test_window_cover_is_released_for_a_confirmed_spike():
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
+    slots = _window_evening(prices, window_from=0, window_to=5)
+    # Slot 0 sells at a genuine spike: 50x the median buy, well above any rebuy.
+    slots[0].sell_price = 10.0
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[0] == pytest.approx(5.0)
+    # Later slots are never released, however high they sell.
+    slots[2].sell_price = 10.0
+    assert compute_export_floor_pct_by_slot(slots, _config())[2] > 5.0
+
+
+def test_window_cover_holds_when_slot_0_is_not_a_spike():
+    # Flat prices: the price part reserves nothing, so only the cover shows.
+    slots = _window_evening([0.20] * 10, window_from=0, window_to=5)
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[0] == pytest.approx(5.0 + 2.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+
+
+def test_window_cover_does_not_leak_past_the_window_end():
+    # Two separate runs of window slots: the cover stops at each run's end.
+    slots = _window_evening([0.20] * 10, window_from=0, window_to=3)
+    for s in slots[5:8]:
+        s.is_demand_window_slot = True
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[2] == pytest.approx(5.0)
+    assert floors[0] > floors[1] > floors[2]
+
+
+def test_planner_does_not_export_into_the_window_tail():
+    # 12 half-hour slots, window over the first 8; only slots 2-3 are dear.
+    prices = [0.20, 0.20, 0.80, 0.70, 0.25, 0.25, 0.25, 0.25] + [0.20] * 8
+    slots = [
+        _slot(idx=i, buy=p, sell=p - 0.10, consumption=0.5)
+        for i, p in enumerate(prices)
+    ]
+    for s in slots[:8]:
+        s.is_demand_window_slot = True
+    result = DPPlanner().plan(
+        OptimizerInputs(
+            cycle_id="export-floor-dw",
+            slots=slots,
+            initial_soc_pct=60.0,
+            config=_config(),
+        )
+    )
+    assert result.success
+    inside = result.decisions[:8]
+    assert sum(d.grid_import_kwh for d in inside) == pytest.approx(0.0, abs=1e-6)
+    # Every export lands at or above its slot floor, and the floor carries the
+    # window tail that sits below the price bar.
+    exports = [d for d in inside if d.action == PlannerAction.EXPORT_PROACTIVE]
+    assert exports
+    for d in exports:
+        assert d.predicted_soc_pct >= d.export_floor_pct - 1e-6
+    assert result.decisions[3].export_floor_pct > 5.0
+
+
+def test_window_cover_release_does_not_depend_on_the_spike_switch():
+    # The kill switch gates self_consumption spike admission, not the arbitrage
+    # export of a spike, so the release must not follow it.
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
+    for enabled in (True, False):
+        slots = _window_evening(prices, window_from=0, window_to=5)
+        slots[0].sell_price = 10.0
+        config = _config(spike_export_enabled=enabled)
+        assert compute_export_floor_pct_by_slot(slots, config)[0] == pytest.approx(5.0)
