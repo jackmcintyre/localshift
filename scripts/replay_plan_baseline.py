@@ -29,11 +29,15 @@ covered:
 
   captured   the configuration recorded with the capture
   strict     the same inputs with strict demand-window entry and the live
-             tuning of 2026-09-08 (``STRICT_OVERRIDES``). The hard target
-             floor, the urgency window, the pre-charge backstops and the
-             next-window tail only run with strict entry.
-  live_like  the strict arm, given the learned inputs the live planner always
-             has and a bare capture does not (see "The live-like arm").
+             tuning of 2026-09-08 (``STRICT_OVERRIDES``), the under-target
+             switch off. The hard target floor, the urgency window, the
+             pre-charge backstops and the next-window tail only run with
+             strict entry.
+  live_like  the strict tuning with the under-target switch ON, as the house
+             runs it (``LIVE_LIKE_OVERRIDES``), given the learned inputs the
+             live planner always has and a bare capture does not (see "The
+             live-like arm"). The switch-gated paths (``can_solar_reach_target``)
+             only run here with the accuracy tracker, as they do live.
 
 The live-like arm
 -----------------
