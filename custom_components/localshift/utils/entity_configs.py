@@ -189,6 +189,24 @@ def stale_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
     )
 
 
+_UNREPORTING_STATUSES = frozenset({"stale", "unavailable", "missing"})
+
+
+def unreporting_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
+    """Return the sorted battery input keys that are stale, unavailable or missing.
+
+    Used by the repair issue (#1353). The plan summary keeps using
+    ``stale_battery_inputs``: an unavailable SOC already fails the readiness gate.
+    """
+    return sorted(
+        key
+        for key, entry in (entity_health or {}).items()
+        if key in BATTERY_INPUT_KEYS
+        and isinstance(entry, dict)
+        and entry.get("status") in _UNREPORTING_STATUSES
+    )
+
+
 # Age of the last report, not of the last value change: HA bumps ``last_reported``
 # on every state write, so an idle battery on a constant SOC is not stale. 30 minutes
 # is the SOC threshold already in use, far above the ~30 s live_status write interval.

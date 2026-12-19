@@ -290,8 +290,8 @@
   },
   "issues": {
     "battery_inputs_stale": {
-      "title": "Battery data has stopped updating",
-      "description": "LocalShift has not received a recent report for: {inputs}. The plan is resting on the last values received, so check that the Teslemetry integration is running. This issue clears itself once the data is flowing again."
+      "title": "Battery data is unavailable or has stopped updating",
+      "description": "LocalShift is not receiving usable data for: {inputs}. The plan may be resting on the last values received, so check that the Teslemetry integration is loaded and running. This issue clears itself once the data is flowing again."
     }
   },
   "services": {

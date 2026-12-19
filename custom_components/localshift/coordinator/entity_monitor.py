@@ -32,7 +32,7 @@ from ..const import (
     PRICING_SOURCE_AMBER_EXPRESS,
     TESLA_TARIFF_LOOKAHEAD_HOURS,
 )
-from ..utils.entity_configs import stale_battery_inputs
+from ..utils.entity_configs import unreporting_battery_inputs
 from ..utils.export_availability import export_blocked_periods
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -40,7 +40,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 _LOGGER = logging.getLogger(__name__)
 
-# Repair issue raised while the battery inputs have stopped reporting (#1347).
+# Repair issue raised while the battery inputs are stale, unavailable or missing
+# (#1347, #1353).
 STALE_INPUTS_ISSUE_ID = "battery_inputs_stale"
 _STALE_INPUT_LABELS = {
     CONF_TESLEMETRY_SOC: "battery state of charge",
@@ -148,13 +149,14 @@ class EntityMonitor:
                 _LOGGER.debug("Entity health warning: %s", warning)
 
     def _sync_stale_inputs_repair(self, entity_health: dict[str, object]) -> None:
-        """Raise a repair issue while battery inputs are stale, delete it when they clear.
+        """Raise a repair issue while battery inputs are not reporting, delete it when they clear.
 
         #1347: a stopped Teslemetry integration leaves the plan resting on frozen
-        values. The summary says so (#1276); this tells the owner. Not raised
+        values; #1353: an unloaded one leaves the entities unavailable or missing.
+        The summary says so for stale (#1276); this tells the owner. Not raised
         during the startup grace period, when inputs have not reported yet.
         """
-        stale = tuple(stale_battery_inputs(entity_health))
+        stale = tuple(unreporting_battery_inputs(entity_health))
         if stale and self._coordinator._is_in_startup_grace():
             return
         if self._repair_reconciled and stale == (self._stale_inputs_raised or ()):
