@@ -223,7 +223,8 @@ custom_components/localshift/
 │   ├── costs.py              # Cost tracking
 │   └── entity_configs.py     # Entity configuration helpers
 │
-├── config_flow/              # HA configuration flow
+├── config_flow.py            # re-exports the flow (hassfest requires this file)
+├── flow/                     # HA configuration flow implementation
 │   ├── __init__.py           # Config flow entry point
 │   ├── schemas.py            # Config schemas
 │   └── validators.py        # Config validators
