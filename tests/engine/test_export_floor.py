@@ -336,10 +336,10 @@ def test_window_cover_is_released_for_a_confirmed_spike():
 
 
 def test_window_cover_holds_when_slot_0_is_not_a_spike():
-    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
-    slots = _window_evening(prices, window_from=0, window_to=5)
+    # Flat prices: the price part reserves nothing, so only the cover shows.
+    slots = _window_evening([0.20] * 10, window_from=0, window_to=5)
     floors = compute_export_floor_pct_by_slot(slots, _config())
-    assert floors[0] > 5.0
+    assert floors[0] == pytest.approx(5.0 + 2.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
 
 
 def test_window_cover_does_not_leak_past_the_window_end():
@@ -379,3 +379,14 @@ def test_planner_does_not_export_into_the_window_tail():
     for d in exports:
         assert d.predicted_soc_pct >= d.export_floor_pct - 1e-6
     assert result.decisions[3].export_floor_pct > 5.0
+
+
+def test_window_cover_release_does_not_depend_on_the_spike_switch():
+    # The kill switch gates self_consumption spike admission, not the arbitrage
+    # export of a spike, so the release must not follow it.
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
+    for enabled in (True, False):
+        slots = _window_evening(prices, window_from=0, window_to=5)
+        slots[0].sell_price = 10.0
+        config = _config(spike_export_enabled=enabled)
+        assert compute_export_floor_pct_by_slot(slots, config)[0] == pytest.approx(5.0)
