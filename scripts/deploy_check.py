@@ -996,7 +996,8 @@ def fetch_config_entry_modified(domain: str = "localshift") -> datetime | None:
         with urllib.request.urlopen(req, timeout=30) as resp:
             entries = json.loads(resp.read().decode())
         stamps = [float(e["modified_at"]) for e in entries]
-    except Exception:  # noqa: BLE001 - no timestamp means no proof, never a crash
+    except (Exception, SystemExit):  # noqa: BLE001 - no timestamp means no proof
+        # resolve_credentials exits when there are no credentials.
         return None
     return datetime.fromtimestamp(max(stamps)).astimezone() if stamps else None
 

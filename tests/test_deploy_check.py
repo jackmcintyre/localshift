@@ -1787,10 +1787,18 @@ def test_wait_restart_a_no_after_the_restart_still_fails():
 # ---------------------------------------------------------------------------
 
 # The test log's first line is 10:08:02, the restart. Baseline 10:00.
-BASELINE_AT = datetime(2026, 10, 14, 10, 0, 0).astimezone()
-EDIT_BETWEEN = datetime(2026, 10, 14, 10, 4, 0).astimezone()
-EDIT_BEFORE_BASELINE = datetime(2026, 10, 14, 9, 30, 0).astimezone()
-EDIT_AFTER_RESTART = datetime(2026, 10, 14, 10, 15, 0).astimezone()
+_REAL_FETCH = dc.fetch_config_entry_modified
+
+
+# Built at call time, in the local zone, as the log's naive restart time is read.
+def _local(hour: int, minute: int) -> datetime:
+    return datetime(2026, 10, 14, hour, minute).astimezone()
+
+
+BASELINE = (10, 0)
+EDIT_BETWEEN = (10, 4)
+EDIT_BEFORE_BASELINE = (9, 30)
+EDIT_AFTER_RESTART = (10, 15)
 
 
 def _dw_pair(before_soc, after_soc):
@@ -1805,8 +1813,8 @@ def _dw_run(before_soc, after_soc, modified_at=None):
     checks = _run(
         before=before,
         after=after,
-        baseline_at=BASELINE_AT,
-        config_modified_at=modified_at,
+        baseline_at=_local(*BASELINE),
+        config_modified_at=_local(*modified_at) if modified_at else None,
     )
     return next(c for c in checks if c.name == "projected DW entry")
 
@@ -1846,8 +1854,8 @@ def _config_run(modified_at, *, declared=None):
     checks = _run(
         before=before,
         after=after,
-        baseline_at=BASELINE_AT,
-        config_modified_at=modified_at,
+        baseline_at=_local(*BASELINE),
+        config_modified_at=_local(*modified_at) if modified_at else None,
         expected_config=declared,
     )
     return next(c for c in checks if c.name == "config_options identical")
@@ -1876,10 +1884,11 @@ def test_a_declared_change_with_the_wrong_values_still_fails_despite_an_edit():
 
 
 def test_edit_evidence_needs_every_time():
-    assert dc.operator_edit_evidence(BASELINE_AT, NOW, EDIT_BETWEEN)
-    assert dc.operator_edit_evidence(None, NOW, EDIT_BETWEEN) is None
-    assert dc.operator_edit_evidence(BASELINE_AT, None, EDIT_BETWEEN) is None
-    assert dc.operator_edit_evidence(BASELINE_AT, NOW, None) is None
+    base, edit = _local(*BASELINE), _local(*EDIT_BETWEEN)
+    assert dc.operator_edit_evidence(base, NOW, edit)
+    assert dc.operator_edit_evidence(None, NOW, edit) is None
+    assert dc.operator_edit_evidence(base, None, edit) is None
+    assert dc.operator_edit_evidence(base, NOW, None) is None
 
 
 def test_dump_time_reads_pulled_at(tmp_path):
@@ -1914,7 +1923,7 @@ def test_the_config_entry_read_is_a_get_and_failures_read_as_no_proof(monkeypatc
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setenv("HA_URL", "http://ha.invalid:8123")
     monkeypatch.setenv("HA_TOKEN", "t")
-    got = dc.fetch_config_entry_modified()
+    got = _REAL_FETCH()
     assert got is not None and got.timestamp() == 1_700_000_000.0
     assert seen[0].get_method() == "GET"
     assert "/api/config/config_entries/entry" in seen[0].full_url
@@ -1923,4 +1932,17 @@ def test_the_config_entry_read_is_a_get_and_failures_read_as_no_proof(monkeypatc
         raise OSError("down")
 
     monkeypatch.setattr(urllib.request, "urlopen", boom)
-    assert dc.fetch_config_entry_modified() is None
+    assert _REAL_FETCH() is None
+
+
+def test_the_config_entry_read_without_credentials_is_no_proof(monkeypatch):
+    for name in ("HA_URL", "HA_TOKEN", "HOMEASSISTANT_URL", "HOMEASSISTANT_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", "/nonexistent")
+    assert _REAL_FETCH() is None
+
+
+@pytest.fixture(autouse=True)
+def _no_live_config_entry_read(monkeypatch):
+    """The check reads the config entry over the API; tests never reach HA."""
+    monkeypatch.setattr(dc, "fetch_config_entry_modified", lambda *a, **k: None)
