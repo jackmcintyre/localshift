@@ -189,6 +189,36 @@ def stale_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
     )
 
 
+# One failed cloud poll leaves the inputs unavailable for about 30 s, so an
+# unavailable or missing input counts only once it has failed twice running (the
+# medium tick makes that about 10 minutes for a real unload). Stale is already
+# a time threshold.
+_DROPOUT_STATUSES = frozenset({"unavailable", "missing"})
+_DROPOUT_MIN_FAILURES = 2
+
+
+def unreporting_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
+    """Return the sorted battery input keys that are stale, unavailable or missing.
+
+    Unavailable or missing counts only at ``consecutive_failures`` >= 2, so a
+    single failed poll does not raise the issue. Used by the repair issue (#1353). The plan summary keeps using
+    ``stale_battery_inputs``: an unavailable SOC already fails the readiness gate.
+    """
+    return sorted(
+        key
+        for key, entry in (entity_health or {}).items()
+        if key in BATTERY_INPUT_KEYS
+        and isinstance(entry, dict)
+        and (
+            entry.get("status") == "stale"
+            or (
+                entry.get("status") in _DROPOUT_STATUSES
+                and (entry.get("consecutive_failures") or 0) >= _DROPOUT_MIN_FAILURES
+            )
+        )
+    )
+
+
 # Age of the last report, not of the last value change: HA bumps ``last_reported``
 # on every state write, so an idle battery on a constant SOC is not stale. 30 minutes
 # is the SOC threshold already in use, far above the ~30 s live_status write interval.

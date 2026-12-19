@@ -18,8 +18,19 @@ from custom_components.localshift.coordinator.entity_monitor import (
 _IR = "custom_components.localshift.coordinator.entity_monitor.ir"
 
 
-def _health(**status: str) -> dict[str, dict[str, str]]:
-    return {key: {"status": value} for key, value in status.items()}
+def _health(**status: str) -> dict[str, dict[str, object]]:
+    # An unavailable or missing sample counts once it has failed twice running.
+    return {
+        key: {
+            "status": value,
+            "consecutive_failures": 2 if value in ("unavailable", "missing") else 0,
+        }
+        for key, value in status.items()
+    }
+
+
+def _sample(key: str, status: str, failures: int) -> dict[str, dict[str, object]]:
+    return {key: {"status": status, "consecutive_failures": failures}}
 
 
 def _monitor(*, grace: bool = False) -> EntityMonitor:
@@ -141,3 +152,126 @@ class TestRepairOutlivesNothing:
 
         ir.async_delete_issue.assert_called_once()
         ir.async_create_issue.assert_not_called()
+
+
+class TestUnavailableInputsRepair:
+    """Unavailable or missing inputs raise the same issue as stale ones (#1353)."""
+
+    def test_unavailable_after_grace_raises_it(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_SOC: "unavailable"})
+            )
+
+        ir.async_create_issue.assert_called_once()
+        kwargs = ir.async_create_issue.call_args.kwargs
+        assert kwargs["translation_key"] == STALE_INPUTS_ISSUE_ID
+        assert kwargs["translation_placeholders"] == {
+            "inputs": "battery state of charge"
+        }
+
+    def test_missing_entity_raises_it(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_BATTERY_POWER: "missing"})
+            )
+
+        ir.async_create_issue.assert_called_once()
+        assert ir.async_create_issue.call_args.kwargs["translation_placeholders"] == {
+            "inputs": "battery power"
+        }
+
+    def test_unavailable_during_grace_does_not(self) -> None:
+        monitor = _monitor(grace=True)
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_SOC: "unavailable"})
+            )
+
+        ir.async_create_issue.assert_not_called()
+
+    def test_clears_when_the_entity_is_back_and_fresh(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_SOC: "unavailable"})
+            )
+            for _ in range(3):
+                monitor._sync_stale_inputs_repair(
+                    _health(**{CONF_TESLEMETRY_SOC: "ok"})
+                )
+
+        assert ir.async_create_issue.call_count == 1
+        ir.async_delete_issue.assert_called_once()
+
+    def test_a_mix_of_stale_and_unavailable_gives_one_issue(self) -> None:
+        monitor = _monitor()
+        health = _health(**{
+            CONF_TESLEMETRY_SOC: "unavailable",
+            CONF_TESLEMETRY_BATTERY_POWER: "stale",
+        })
+        with patch(_IR) as ir:
+            for _ in range(4):
+                monitor._sync_stale_inputs_repair(health)
+
+        ir.async_create_issue.assert_called_once()
+        assert ir.async_create_issue.call_args.kwargs["translation_placeholders"] == {
+            "inputs": "battery power, battery state of charge"
+        }
+
+    def test_silent_reserve_still_never_raises(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_BACKUP_RESERVE: "unavailable"})
+            )
+
+        ir.async_create_issue.assert_not_called()
+
+
+class TestOneBadSampleDoesNotRaise:
+    """A single failed poll must not raise the issue (#1353 review)."""
+
+    def test_one_unavailable_sample_then_a_clean_one_never_creates(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _sample(CONF_TESLEMETRY_SOC, "unavailable", 1)
+            )
+            monitor._sync_stale_inputs_repair(_sample(CONF_TESLEMETRY_SOC, "ok", 0))
+
+        ir.async_create_issue.assert_not_called()
+
+    def test_two_consecutive_unavailable_samples_create(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _sample(CONF_TESLEMETRY_SOC, "unavailable", 1)
+            )
+            ir.async_create_issue.assert_not_called()
+            monitor._sync_stale_inputs_repair(
+                _sample(CONF_TESLEMETRY_SOC, "unavailable", 2)
+            )
+
+        ir.async_create_issue.assert_called_once()
+
+    def test_a_missing_entity_on_two_samples_creates(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _sample(CONF_TESLEMETRY_BATTERY_POWER, "missing", 1)
+            )
+            monitor._sync_stale_inputs_repair(
+                _sample(CONF_TESLEMETRY_BATTERY_POWER, "missing", 2)
+            )
+
+        ir.async_create_issue.assert_called_once()
+
+    def test_stale_keeps_its_time_threshold_and_ignores_the_count(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(_sample(CONF_TESLEMETRY_SOC, "stale", 0))
+
+        ir.async_create_issue.assert_called_once()
