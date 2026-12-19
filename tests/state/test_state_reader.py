@@ -840,6 +840,44 @@ class TestCheckAutomationReady:
         assert len(missing) == 0
         assert data.automation_ready is True
 
+    def test_automation_not_ready_when_soc_is_stale(self, state_reader):
+        """#1276: a SOC the integration stopped reporting is not a usable input.
+
+        Reuses the existing readiness gate, so the fallback to self-consumption
+        and the recovery debounce apply unchanged.
+        """
+        data = CoordinatorData()
+        data.soc = 76.0
+        data.prices_available = True
+        data.operation_mode = "autonomous"
+        data.backup_reserve = 20.0
+        data.forecast_ready = True
+        data.entity_health = {
+            "teslemetry_soc": {"status": "stale", "category": "required"}
+        }
+
+        is_ready, status, missing = state_reader.check_automation_ready(data)
+
+        assert is_ready is False
+        assert status["soc"] is False
+        assert any("stale" in m for m in missing)
+
+    def test_stale_solar_power_does_not_block_automation(self, state_reader):
+        """#1276: only SOC gates readiness; other stale inputs are reported."""
+        data = CoordinatorData()
+        data.soc = 76.0
+        data.prices_available = True
+        data.operation_mode = "autonomous"
+        data.backup_reserve = 20.0
+        data.forecast_ready = True
+        data.entity_health = {
+            "teslemetry_solar_power": {"status": "stale", "category": "recommended"}
+        }
+
+        is_ready, _status, _missing = state_reader.check_automation_ready(data)
+
+        assert is_ready is True
+
     def test_automation_ready_soc_zero(self, state_reader):
         """#987: a genuinely empty battery (0%) does not block automation."""
         data = CoordinatorData()

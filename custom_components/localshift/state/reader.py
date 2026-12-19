@@ -54,6 +54,12 @@ from ..utils.validation import EntityValidator
 _LOGGER = logging.getLogger(__name__)
 
 
+def _entity_health_status(data: CoordinatorData, config_key: str) -> str | None:
+    """Return the validator's last status for an entity, or None if unchecked."""
+    entry = data.entity_health.get(config_key)
+    return entry.get("status") if isinstance(entry, dict) else None
+
+
 def read_fresh_soc(
     hass: HomeAssistant, get_entity_id: Callable[[str], str]
 ) -> float | None:
@@ -995,10 +1001,18 @@ class StateReader:
 
         # 1. SOC must be read. Issue #987: 0% is a real (empty) battery; only
         # an unavailable entity counts as missing.
-        soc_valid = data.soc is not None and data.soc_available
+        # #1276: a SOC the integration stopped reporting keeps its last value, so
+        # presence alone does not make it usable. Reuses this gate so the
+        # fallback and recovery debounce apply.
+        soc_stale = _entity_health_status(data, CONF_TESLEMETRY_SOC) == "stale"
+        soc_valid = data.soc is not None and data.soc_available and not soc_stale
         status["soc"] = soc_valid
         if not soc_valid:
-            missing.append(f"SOC (current: {data.soc})")
+            missing.append(
+                "SOC (stale: not reported recently)"
+                if soc_stale
+                else f"SOC (current: {data.soc})"
+            )
 
         # 2. Prices must be available (Issue #330 already tracks this)
         # This checks if price entities are not unavailable
