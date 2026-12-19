@@ -446,7 +446,8 @@ copy:
 `sensor.localshift_build` reads it once at setup (state: short sha; attributes
 `commit`, `build_time`, `dirty`), so the running commit can be compared with
 `main` without git on the Home Assistant host. `dirty` is true when the
-checkout had uncommitted changes under `custom_components/localshift`.
+checkout had uncommitted changes under `custom_components/localshift`, and
+`null` (unknown) when the checkout could not be checked (`git status` failed).
 
 - **Anything that copies the folder must run the same script** afterwards (the
   emergency `deploy.sh` does). A copy without the file reports `unknown`.

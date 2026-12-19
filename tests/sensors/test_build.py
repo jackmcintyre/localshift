@@ -8,6 +8,8 @@ file must read as "unknown" rather than fail setup.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -214,3 +216,30 @@ class TestWriteBuildStamp:
         plain = tmp_path / "plain"
         plain.mkdir()
         assert _stamp(plain, dest) == BuildInfo()
+
+    def test_failing_git_status_stamps_dirty_unknown(self, repo, tmp_path):
+        """A status that fails (permissions, bad index) must not read as clean."""
+        real_git = shutil.which("git")
+        shim = tmp_path / "shim"
+        shim.mkdir()
+        wrapper = shim / "git"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '  [ "$arg" = status ] && { echo "fatal: simulated failure" >&2; exit 128; }\n'
+            "done\n"
+            f'exec "{real_git}" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        env = {**os.environ, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
+        subprocess.run(
+            ["bash", str(STAMP_SCRIPT), str(repo), str(dest)], check=True, env=env
+        )
+        info = read_build_info(dest / "BUILD" / "build.json")
+        assert info.commit == _git(repo, "rev-parse", "HEAD")
+        assert info.dirty is None
+        raw = json.loads((dest / "BUILD" / "build.json").read_text(encoding="utf-8"))
+        assert raw["dirty"] is None
