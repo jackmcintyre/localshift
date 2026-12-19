@@ -1,10 +1,16 @@
 {
   "domain": "localshift",
   "name": "LocalShift",
-  "codeowners": ["@jackmcintyre"],
+  "after_dependencies": [
+    "recorder"
+  ],
+  "codeowners": [
+    "@jackmcintyre"
+  ],
   "config_flow": true,
-  "dependencies": ["solcast_solar"],
-  "after_dependencies": ["recorder"],
+  "dependencies": [
+    "solcast_solar"
+  ],
   "documentation": "https://github.com/jackmcintyre/localshift",
   "integration_type": "device",
   "iot_class": "calculated",
