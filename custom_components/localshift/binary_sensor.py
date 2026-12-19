@@ -211,7 +211,15 @@ class DemandWindowActiveSensor(LocalShiftBinarySensorBase):
         return "mdi:clock-alert" if self._attr_is_on else "mdi:clock-outline"
 
     def _update_from_coordinator(self) -> None:
-        self._attr_is_on = self.coordinator.data.demand_window_active
+        # Unavailable until the first plan has landed (#1244). Before it, the
+        # value can come from the clock alone: the block switch has not been
+        # applied and a provider-flagged window has no forecast entry to read,
+        # so it read ``on`` for minutes after a restart on a day the window does
+        # not apply, then flipped to ``off``. The signal contract (#1234) asks
+        # consumers not to act on it in that gap; unavailable says so.
+        data = self.coordinator.data
+        self._attr_available = bool(data.optimizer_summary)
+        self._attr_is_on = data.demand_window_active
 
 
 # ---------------------------------------------------------------------------

@@ -98,7 +98,7 @@ Other Home Assistant automations (a flexible-load queue, climate rules, anything
 
 **State:** `on` when the `switch.localshift_demand_window_block` switch is on and the current time is inside the demand window; `off` otherwise. The window comes from the configured start and end times, or from the pricing provider's own flag when `switch.localshift_demand_window_from_amber` is on. Because of the block switch, `off` does not guarantee a demand window is not running; it means LocalShift is not blocking for one. No attributes.
 
-**Known issue ([#1244](https://github.com/jackmcintyre/localshift/issues/1244)):** after a restart inside the window hours it can briefly read `on` until the first plan is computed, even with the block switch off. Consumers should not act on a change in this sensor in the first minutes after LocalShift starts.
+**Before the first plan (#1244):** after a restart the sensor is `unavailable` until LocalShift has computed its first plan, rather than showing a clock-only value that could flip once the block switch and the provider's window flag are applied. Treat `unavailable` as "not known yet"; `is_state(..., 'on')` conditions read it as not-on.
 
 ##### `sensor.localshift_bookings`
 

@@ -516,3 +516,53 @@ class TestSolarCanReachTargetGateAttributes:
             "dw_entry_gate_soc_pct": 71.5,
             "forecast_accuracy": 0.29,
         }
+
+
+class TestDemandWindowSensorBeforeTheFirstPlan:
+    """#1244: no clock-only value between a restart and the first plan."""
+
+    @staticmethod
+    def _sensor(mock_entry, *, plan_landed: bool, active: bool):
+        from custom_components.localshift.coordinator.data import CoordinatorData
+
+        coordinator = MagicMock()
+        coordinator.data = CoordinatorData()
+        coordinator.data.demand_window_active = active
+        coordinator.data.optimizer_summary = {"success": True} if plan_landed else {}
+        return DemandWindowActiveSensor(coordinator, mock_entry), coordinator
+
+    @staticmethod
+    def _reading(sensor) -> str:
+        sensor._update_from_coordinator()
+        if not sensor._attr_available:
+            return "unavailable"
+        return "on" if sensor.is_on else "off"
+
+    def test_unavailable_at_startup_inside_the_clock_window(self, mock_entry):
+        # Block switch applied late: the clock-only value reads active.
+        sensor, _ = self._sensor(mock_entry, plan_landed=False, active=True)
+
+        assert self._reading(sensor) == "unavailable"
+
+    def test_correct_once_the_plan_lands_on_a_day_it_applies(self, mock_entry):
+        sensor, coordinator = self._sensor(mock_entry, plan_landed=False, active=True)
+        assert self._reading(sensor) == "unavailable"
+
+        coordinator.data.optimizer_summary = {"success": True}
+
+        assert self._reading(sensor) == "on"
+
+    def test_no_flap_across_the_first_plan_when_the_window_does_not_apply(
+        self, mock_entry
+    ):
+        sensor, coordinator = self._sensor(mock_entry, plan_landed=False, active=True)
+        readings = [self._reading(sensor)]
+
+        # The first plan lands with the block switch off: planned value is off.
+        coordinator.data.demand_window_active = False
+        coordinator.data.optimizer_summary = {"success": True}
+        readings.append(self._reading(sensor))
+        readings.append(self._reading(sensor))
+
+        assert readings == ["unavailable", "off", "off"]
+        assert "on" not in readings
