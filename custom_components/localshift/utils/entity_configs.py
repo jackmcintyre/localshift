@@ -178,6 +178,15 @@ BATTERY_INPUT_KEYS: frozenset[str] = frozenset({
 })
 
 
+# The entities a mode command is written to and read back from. Only these can
+# block the readiness fallback write (#1289).
+CONTROL_ENTITY_KEYS: frozenset[str] = frozenset({
+    CONF_TESLEMETRY_OPERATION_MODE,
+    CONF_TESLEMETRY_BACKUP_RESERVE,
+    CONF_TESLEMETRY_ALLOW_EXPORT,
+})
+
+
 def stale_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
     """Return the sorted battery input keys whose health status is ``stale``."""
     return sorted(

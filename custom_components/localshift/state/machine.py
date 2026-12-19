@@ -1041,7 +1041,9 @@ class StateMachine:
             wait = min(interval * 2**doublings, cap)
             if now - last < wait:
                 return
-        if not self.entity_validator.should_allow_automation(log=False):
+        # Only the control entities can veto this write: the price and SOC
+        # inputs whose loss started the outage must not (#1289).
+        if not self.entity_validator.should_allow_control_writes(log=False):
             _LOGGER.debug("Readiness fallback blocked by the entity validator")
             return
         self._readiness_last_attempt = now

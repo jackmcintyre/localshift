@@ -23,6 +23,7 @@ from ..const import (
     CONF_SOLCAST_FORECAST_TOMORROW,
 )
 from .entity_configs import (
+    CONTROL_ENTITY_KEYS,
     FAILURE_THRESHOLD_ERROR,
     FAILURE_THRESHOLD_WARNING,
     LOCALSHIFT_ENTITY_CONFIG,
@@ -821,12 +822,23 @@ class EntityValidator:
             return f"Warning: {self._cached_warnings[0]}"
         return f"Degraded: {len(self._cached_warnings)} issues detected"
 
-    def should_allow_automation(self, log: bool = True) -> bool:
+    def should_allow_control_writes(self, log: bool = True) -> bool:
+        """Check only the control entities: can a command reach the site (#1289).
+
+        The readiness fallback exists because prices or SOC are unavailable, so
+        it must not be vetoed by them. Only a silent site can block the write.
+        """
+        return self.should_allow_automation(log=log, only=CONTROL_ENTITY_KEYS)
+
+    def should_allow_automation(
+        self, log: bool = True, only: frozenset[str] | None = None
+    ) -> bool:
         """Check if automation should be allowed based on entity health.
 
         Args:
             log: Warn about the blocking entity. Callers that poll every tick
                 and have their own report pass False.
+            only: Judge just these entity config keys (default: all required).
 
         Returns:
             True if automation can proceed, False if critical errors exist
@@ -834,6 +846,8 @@ class EntityValidator:
         """
         # Check all required entities
         for config_key, health in self._entity_health.items():
+            if only is not None and config_key not in only:
+                continue
             if health.category == EntityCategory.REQUIRED:
                 # Block if entity is missing, unavailable, or marked as broken
                 if health.status in (EntityStatus.MISSING, EntityStatus.UNAVAILABLE):
