@@ -157,8 +157,9 @@ class SlotContext:
     export_floor_pct: float = 0.0
     """Solver-derived (set by ``DPPlanner.plan``): the SOC the EXPORT action may
     not drain below in this slot. Computed by ``export_floor.apply_export_floor``
-    from forecast load over the rest of the elevated-price period. Only ever
-    raises the floor above ``OptimizerConfig.discharge_floor_pct``; HOLD still
+    from forecast load over the rest of the elevated-price period and, in the
+    demand window, the deepest net-of-solar deficit to the window's end
+    (unconditional except for a confirmed spike, #1275). Only ever raises the floor above ``OptimizerConfig.discharge_floor_pct``; HOLD still
     serves load beneath it and it never unlocks grid charging."""
 
     spike_export_admitted: bool = False

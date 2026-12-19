@@ -282,7 +282,7 @@ def test_floor_covers_demand_window_tail_below_the_price_bar():
     # Median is 0.20: slots 1-2 are elevated, the window's last two slots are
     # not, so the price-based floor falls to the minimum at slot 2 while the
     # window still has two slots to run.
-    prices = [0.20, 0.80, 0.80, 0.40, 0.40, 0.20, 0.20, 0.20, 0.20, 0.20]
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
     slots = _window_evening(prices, window_from=0, window_to=5)
     floors = compute_export_floor_pct_by_slot(slots, _config())
 
@@ -305,12 +305,41 @@ def test_window_cover_ignores_solar_surplus_and_counts_only_the_deepest_deficit(
     assert floors[0] == pytest.approx(5.0 + 1.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
 
 
-def test_window_cover_is_released_by_an_extreme_sell_price():
-    prices = [0.20, 0.80, 0.80, 0.40, 0.40, 0.20, 0.20, 0.20, 0.20, 0.20]
+def test_window_cover_is_not_released_by_a_high_sell_price():
+    # Sell 0.63 against later in-window buys of 0.28: the price part would
+    # release, the window cover must not.
+    prices = [0.20, 0.73, 0.73, 0.28, 0.28, 0.20, 0.20, 0.20, 0.20, 0.20]
     slots = _window_evening(prices, window_from=0, window_to=5)
-    slots[2].sell_price = 5.0
+    slots[2].sell_price = 0.63
     floors = compute_export_floor_pct_by_slot(slots, _config())
-    assert floors[2] == pytest.approx(5.0)
+    assert floors[2] == pytest.approx(5.0 + 1.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+
+
+def test_window_cover_applies_when_the_median_price_is_not_positive():
+    slots = _window_evening([0.0] * 10, window_from=0, window_to=5)
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[0] == pytest.approx(5.0 + 2.0 * EXPORT_FLOOR_LOAD_MARGIN * 10.0)
+    assert floors[4] == pytest.approx(5.0)
+    assert floors[5:] == [5.0] * 5
+
+
+def test_window_cover_is_released_for_a_confirmed_spike():
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
+    slots = _window_evening(prices, window_from=0, window_to=5)
+    # Slot 0 sells at a genuine spike: 50x the median buy, well above any rebuy.
+    slots[0].sell_price = 10.0
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[0] == pytest.approx(5.0)
+    # Later slots are never released, however high they sell.
+    slots[2].sell_price = 10.0
+    assert compute_export_floor_pct_by_slot(slots, _config())[2] > 5.0
+
+
+def test_window_cover_holds_when_slot_0_is_not_a_spike():
+    prices = [0.20, 0.80, 0.80, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.20]
+    slots = _window_evening(prices, window_from=0, window_to=5)
+    floors = compute_export_floor_pct_by_slot(slots, _config())
+    assert floors[0] > 5.0
 
 
 def test_window_cover_does_not_leak_past_the_window_end():
@@ -325,7 +354,7 @@ def test_window_cover_does_not_leak_past_the_window_end():
 
 def test_planner_does_not_export_into_the_window_tail():
     # 12 half-hour slots, window over the first 8; only slots 2-3 are dear.
-    prices = [0.20, 0.20, 0.80, 0.70, 0.40, 0.40, 0.35, 0.35] + [0.20] * 8
+    prices = [0.20, 0.20, 0.80, 0.70, 0.25, 0.25, 0.25, 0.25] + [0.20] * 8
     slots = [
         _slot(idx=i, buy=p, sell=p - 0.10, consumption=0.5)
         for i, p in enumerate(prices)

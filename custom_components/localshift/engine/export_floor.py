@@ -18,6 +18,7 @@ from ..const import (
     EXPORT_FLOOR_HOLD_PRICE_RATIO,
     EXPORT_FLOOR_NORMAL_RUN_MINUTES,
 )
+from .spike_export import is_confirmed_spike
 from .types import OptimizerConfig, SlotContext
 
 
@@ -32,24 +33,22 @@ def _elevated_price(slots: list[SlotContext]) -> float | None:
     return median * EXPORT_FLOOR_ELEVATED_PRICE_FACTOR
 
 
-def _window_cover_kwh(
-    slots: list[SlotContext], i: int, worth_holding_price: float
-) -> float:
+def _window_cover_kwh(slots: list[SlotContext], i: int, spike_slot0: bool) -> float:
     """Deepest net-of-solar deficit from slot ``i`` to the end of its window.
 
     Zero outside the demand window. Surplus later in the window recharges the
-    battery, so only the worst running point counts. A later slot whose buy price
-    is below ``worth_holding_price`` is skipped, the same release the price part
-    uses.
+    battery, so only the worst running point counts. Unconditional: no price
+    and no sell-price release shortens it, because one import in the window sets
+    the period's demand charge (#1275). The one exception is a slot 0 that passes the
+    confirmed-spike test (``is_confirmed_spike``, #1119): its export is shipped
+    behaviour, so the cover does not apply to it.
     """
-    if not slots[i].is_charge_window_slot:
+    if not slots[i].is_charge_window_slot or (i == 0 and spike_slot0):
         return 0.0
     deepest = running = 0.0
     for later in slots[i + 1 :]:
         if not later.is_charge_window_slot:
             break
-        if later.buy_price < worth_holding_price:
-            continue
         running += later.consumption_kwh - later.solar_kwh
         deepest = max(deepest, running)
     return deepest
@@ -72,27 +71,31 @@ def compute_export_floor_pct_by_slot(
 
     Inside the demand window the floor also covers the deepest net-of-solar
     deficit to the window's end, elevated or not, and takes the larger of the
-    two. The same sell-price release applies: a single import in the window sets the demand charge, but
-    selling at many times the later buy price pays for the risk (#1275).
+    two. That cover is unconditional except for a confirmed spike
+    (``is_confirmed_spike``, #1119): the sell-price release above
+    applies to the price part only, because one import in the window sets the
+    demand charge (#1275).
     """
     base = config.discharge_floor_pct
     floors = [base] * len(slots)
     margin = config.export_floor_load_margin
+    # No median to anchor on: no slot is elevated, only the window cover applies.
     elevated_price = _elevated_price(slots)
+    elevated_bar = float("inf") if elevated_price is None else elevated_price
     if (
         margin <= 0
-        or elevated_price is None
         or config.battery_capacity_kwh <= 0
         or config.discharge_efficiency <= 0
     ):
         return floors
 
+    spike_slot0 = is_confirmed_spike(slots, config)
     for i, slot in enumerate(slots):
         worth_holding_price = slot.sell_price * EXPORT_FLOOR_HOLD_PRICE_RATIO
         reserve_kwh = 0.0
         normal_run_minutes = 0
         for later in slots[i + 1 :]:
-            if later.buy_price > elevated_price:
+            if later.buy_price > elevated_bar:
                 normal_run_minutes = 0
                 if later.buy_price >= worth_holding_price:
                     reserve_kwh += max(0.0, later.consumption_kwh - later.solar_kwh)
@@ -101,10 +104,8 @@ def compute_export_floor_pct_by_slot(
             if normal_run_minutes >= EXPORT_FLOOR_NORMAL_RUN_MINUTES:
                 break
 
-        # The demand window is covered whatever the later slot's own price level: one
-        # import there sets the period's demand charge (#1275). It is released only
-        # by the same extreme-sell-price test as the price part.
-        window_kwh = _window_cover_kwh(slots, i, worth_holding_price)
+        # Unconditional (#1275) except for a confirmed spike (#1119).
+        window_kwh = _window_cover_kwh(slots, i, spike_slot0)
 
         reserve_pct = (
             max(reserve_kwh, window_kwh)
