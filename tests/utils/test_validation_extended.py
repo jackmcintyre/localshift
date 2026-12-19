@@ -446,18 +446,17 @@ class TestStaleness:
         [
             (CONF_TESLEMETRY_BATTERY_POWER, "sensor.my_home_battery_power"),
             (CONF_TESLEMETRY_SOLAR_POWER, "sensor.my_home_solar_power"),
-            (CONF_TESLEMETRY_BACKUP_RESERVE, "number.my_home_backup_reserve"),
         ],
     )
     def test_frozen_battery_inputs_are_stale(
         self, mock_hass: MagicMock, config_key: str, entity_id: str
     ) -> None:
-        """#1276: battery power, solar power and reserve go stale like SOC does.
+        """#1276: battery power and solar power go stale like SOC does.
 
         A failed Teslemetry setup leaves every entity on its last value.
         """
         now = dt_util.now()
-        value = "20" if config_key == CONF_TESLEMETRY_BACKUP_RESERVE else "1.2"
+        value = "1.2"
         states = MockStates({
             entity_id: MockState(
                 entity_id=entity_id,
@@ -473,6 +472,28 @@ class TestStaleness:
         health = validator.check_entity(config_key)
 
         assert health.status == EntityStatus.STALE
+
+    def test_silent_backup_reserve_is_not_stale(self, mock_hass: MagicMock) -> None:
+        """#1276: the reserve is written only when it changes, so silence is normal."""
+        now = dt_util.now()
+        states = MockStates({
+            "number.my_home_backup_reserve": MockState(
+                entity_id="number.my_home_backup_reserve",
+                state="20",
+                attributes={},
+                last_changed=now - timedelta(hours=19),
+                last_updated=now - timedelta(hours=19),
+            )
+        })
+        mock_hass.states.get = states.get
+        validator = _create_validator(
+            mock_hass,
+            {CONF_TESLEMETRY_BACKUP_RESERVE: "number.my_home_backup_reserve"},
+        )
+
+        health = validator.check_entity(CONF_TESLEMETRY_BACKUP_RESERVE)
+
+        assert health.status == EntityStatus.OK
 
     def test_idle_battery_with_fresh_report_is_not_stale(
         self, mock_hass: MagicMock

@@ -30,6 +30,7 @@ def test_frozen_battery_inputs_mark_the_summary_degraded() -> None:
         "teslemetry_soc": {"status": "stale"},
         "teslemetry_solar_power": {"status": "stale"},
         "teslemetry_battery_power": {"status": "ok"},
+        "teslemetry_backup_reserve": {"status": "stale"},
     })
 
     assert summary["success"] is True

@@ -166,25 +166,26 @@ def entity_config_for_source(
     return {k: v for k, v in ENTITY_CONFIG.items() if k not in unused}
 
 
-# The Teslemetry inputs the plan is built on. When the integration fails, these
-# keep their last value and stop being reported (#1276).
+# The live-status inputs the plan is built on. They come from Teslemetry's
+# live_status stream, written about every 30 s, so when the integration fails they
+# keep their last value and stop being reported (#1276). The backup reserve is
+# left out on purpose: it is written only on a site_info event and silence means
+# no change, so it can sit unwritten for hours while healthy.
 BATTERY_INPUT_KEYS: frozenset[str] = frozenset({
     CONF_TESLEMETRY_SOC,
     CONF_TESLEMETRY_BATTERY_POWER,
     CONF_TESLEMETRY_SOLAR_POWER,
-    CONF_TESLEMETRY_BACKUP_RESERVE,
 })
 
 # Age of the last report, not of the last value change: HA bumps ``last_reported``
 # on every state write, so an idle battery on a constant SOC is not stale. 30 minutes
-# is the SOC threshold already in use, far above the integration's poll interval.
+# is the SOC threshold already in use, far above the ~30 s live_status write interval.
 _BATTERY_INPUT_STALE_AFTER = timedelta(minutes=30)
 
 STALENESS_THRESHOLDS: dict[str, timedelta] = {
     CONF_TESLEMETRY_SOC: timedelta(minutes=30),
     CONF_TESLEMETRY_BATTERY_POWER: _BATTERY_INPUT_STALE_AFTER,
     CONF_TESLEMETRY_SOLAR_POWER: _BATTERY_INPUT_STALE_AFTER,
-    CONF_TESLEMETRY_BACKUP_RESERVE: _BATTERY_INPUT_STALE_AFTER,
     CONF_TESLEMETRY_OPERATION_MODE: timedelta(minutes=5),
     CONF_PRICING_GENERAL_PRICE: timedelta(minutes=10),
     CONF_PRICING_FEED_IN_PRICE: timedelta(minutes=10),
