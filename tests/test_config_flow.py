@@ -10,7 +10,7 @@ from custom_components.localshift.config_flow import (
     LocalShiftConfigFlow,
     LocalShiftOptionsFlow,
 )
-from custom_components.localshift.config_flow.validators import (
+from custom_components.localshift.flow.validators import (
     get_notify_services,
     validate_all_entities,
     validate_notify_service,
@@ -1511,7 +1511,7 @@ class TestErrorMessages:
 
 
 class TestOptionsFlowFormsAndAwayEntity:
-    """Branches of config_flow/__init__.py no other test reached (#994)."""
+    """Branches of flow/__init__.py no other test reached (#994)."""
 
     @pytest.mark.asyncio
     async def test_pricing_source_form_defaults_to_stored_source(
@@ -1618,3 +1618,11 @@ class TestOptionsFlowFormsAndAwayEntity:
             CONF_NOTIFY_SERVICE: "notify.mobile_app_test",
             CONF_BATTERY_TARGET: 87,
         }
+
+
+def test_config_flow_module_reexports_the_flow_classes():
+    """hassfest requires config_flow.py; it re-exports the flow package (#1326)."""
+    from custom_components.localshift import config_flow, flow
+
+    assert config_flow.LocalShiftConfigFlow is flow.LocalShiftConfigFlow
+    assert config_flow.LocalShiftOptionsFlow is flow.LocalShiftOptionsFlow

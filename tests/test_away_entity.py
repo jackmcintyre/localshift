@@ -17,11 +17,11 @@ from custom_components.localshift.config_flow import (
     LocalShiftConfigFlow,
     LocalShiftOptionsFlow,
 )
-from custom_components.localshift.config_flow.schemas import (
+from custom_components.localshift.flow.schemas import (
     build_away_entity_schema,
     build_solcast_schema,
 )
-from custom_components.localshift.config_flow.validators import validate_away_entity
+from custom_components.localshift.flow.validators import validate_away_entity
 from custom_components.localshift.const import (
     CONF_AWAY_ENTITY,
     CONF_NOTIFY_SERVICE,

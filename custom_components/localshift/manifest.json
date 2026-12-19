@@ -1,6 +1,7 @@
 {
   "domain": "localshift",
   "name": "LocalShift",
+  "after_dependencies": ["recorder"],
   "codeowners": ["@jackmcintyre"],
   "config_flow": true,
   "dependencies": ["solcast_solar"],

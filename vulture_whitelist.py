@@ -90,14 +90,6 @@ _.async_get_options_flow
 # Reached through dynamic access inside this repo.
 # ===========================================================================
 
-# file: config_flow/__init__.py
-# kind: class
-# site: custom_components/localshift/config_flow/__init__.py
-# evidence: class LocalShiftConfigFlow(ConfigFlow, domain=DOMAIN)
-# why: the `domain=` class keyword registers the flow handler with HA
-#      (ConfigFlow.__init_subclass__); nothing imports the class by name.
-LocalShiftConfigFlow
-
 # file: state/machine.py
 # kind: method
 # site: custom_components/localshift/state/mode_configs.py
@@ -163,9 +155,9 @@ _reset_tail_failure_log
 #      optimizer being silently disabled behind the facade's broad except.
 CoordinatorData.optimizer_result
 
-# file: config_flow/__init__.py
+# file: flow/__init__.py
 # kind: variable
-# site: custom_components/localshift/config_flow/__init__.py
+# site: custom_components/localshift/flow/__init__.py
 # evidence: class LocalShiftConfigFlow(ConfigFlow, domain=DOMAIN):
 # site: custom_components/localshift/__init__.py
 # evidence: async def async_migrate_entry(
