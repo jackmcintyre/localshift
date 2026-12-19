@@ -187,8 +187,19 @@ STRICT_SWITCHES: dict[str, bool] = {
 # live_like arm is the only one with the tracker, so it carries the switch too
 # (#1291): otherwise no (capture, arm) pair has both, and a change to
 # can_solar_reach_target passes as "plans identical". "strict" keeps it off.
+#
+# The live_like arm's numeric tuning (#1338): the reference install's current
+# values, declared in one place so the arm cannot drift from them silently.
+# STRICT_OVERRIDES keeps the 2026-09-08 values; only this arm moves with the
+# install. Review these against the install's current settings when they change.
+LIVE_LIKE_TUNING: dict[str, Any] = {
+    "battery_target": 100,
+    "minimum_target_soc": 10,
+    "max_pre_charge_price": 0.30,
+}
 LIVE_LIKE_OVERRIDES: dict[str, Any] = {
     **STRICT_OVERRIDES,
+    **LIVE_LIKE_TUNING,
     "allow_dw_entry_under_target": True,
 }
 LIVE_LIKE_SWITCHES: dict[str, bool] = {
