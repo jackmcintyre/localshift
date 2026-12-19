@@ -621,9 +621,9 @@ class TestHoldNudge:
 
     def test_the_real_slack_none_case_at_target_100(self):
         """The reviewer's repro: at target 100% and SOC 14.9950347567031 the
-        planner cannot read a boost duration, so the runway slack it publishes is
-        None. The facade treats that as a blind arm, not as 'nothing to worry
-        about'."""
+        planner used to read no boost duration (float residue under 100, #1290);
+        it now reads one. An unreadable slack is still a blind arm to the facade,
+        not 'nothing to worry about'."""
         from custom_components.localshift.engine.core import DPPlanner
 
         live = _config(
@@ -632,7 +632,7 @@ class TestHoldNudge:
             charge_taper_start_pct=90.0,
             charge_taper_min_factor=0.2,
         )
-        assert DPPlanner._boost_minutes_to_close_gap(live, 14.9950347567031) is None
+        assert DPPlanner._boost_minutes_to_close_gap(live, 14.9950347567031) is not None
         assert (
             OptimizerFacade._runway_slack(_config(precharge_runway_slack_min=None))
             is None

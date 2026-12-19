@@ -1640,3 +1640,29 @@ class TestRunwayBackstopLogsOncePerHold:
             self._cycle(OptimizerFacade(), data, self.FIRING_SLACK)
 
         assert len(self._records(caplog, "WARNING")) == 2
+
+
+def test_boost_minutes_is_a_number_for_every_start_soc_at_target_100():
+    """#1290: a float residue under 100 (e.g. 99.99999999999999) is 'reached', not None."""
+    config = OptimizerConfig(
+        min_soc_pct=10.0,
+        demand_window_target_soc_pct=100.0,
+        charge_taper_start_pct=90.0,
+        charge_taper_min_factor=0.2,
+    )
+    unreadable = [
+        s / 1000
+        for s in range(10000, 99000, 50)
+        if DPPlanner._boost_minutes_to_close_gap(config, s / 1000) is None
+    ]
+    assert unreadable == []
+
+
+def test_boost_minutes_still_none_when_target_is_unreachable():
+    """The tolerance must not turn a genuinely stalled taper into a number."""
+    config = OptimizerConfig(
+        min_soc_pct=10.0,
+        demand_window_target_soc_pct=100.0,
+        battery_capacity_kwh=0.0,
+    )
+    assert DPPlanner._boost_minutes_to_close_gap(config, 50.0) is None

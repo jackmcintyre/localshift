@@ -1605,7 +1605,10 @@ class DPPlanner:
             / 60.0
         )
         limit = untapered_full_range_min / max(1e-3, config.charge_taper_min_factor)
-        while soc < target and minutes < limit:
+        # A float residue (99.99999999999999 against 100) counts as reached: the
+        # next step would be ~1e-14 and read as a stalled taper (issue #1290).
+        reached = target - 1e-6
+        while soc < reached and minutes < limit:
             stored_kwh = _tapered_stored_kwh(
                 soc, config.boost_charge_rate_kw, 1.0 / 60.0, config
             )
@@ -1614,7 +1617,7 @@ class DPPlanner:
                 return None
             soc += delta
             minutes += 1.0
-        if soc < target:
+        if soc < reached:
             return None
         return minutes
 
