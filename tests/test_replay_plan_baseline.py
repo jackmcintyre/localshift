@@ -334,6 +334,8 @@ def test_the_script_reaches_the_engine_only_through_the_cycle_entry_point():
         for alias in node.names
     }
     assert imported_names == {
+        # The pack size the planner itself uses, for the kWh figure (#1341).
+        "BATTERY_CAPACITY_KWH",
         "BatteryMode",
         "ComputationEngine",
         "ConfidenceInterval",
@@ -640,3 +642,45 @@ class TestTheLiveLikeArmTuning:
 
     def test_the_captured_arm_is_left_alone(self):
         assert rpb.ARMS["captured"] == ({}, {})
+
+
+class TestTheBaselineReportsTheBillAndTheEndingBattery:
+    """Cash cost and horizon-end SOC sit beside projected_net_cost (#1341)."""
+
+    ROWS = [
+        ["t0", 30, "a", "r", 50.0, 2.0, 0.0, 0, 0, 0.30, 0.05, 0],
+        ["t1", 30, "a", "r", 80.0, 0.0, 1.5, 0, 0, 0.30, 0.10, 0],
+    ]
+
+    def test_cash_cost_is_import_at_buy_less_export_at_sell(self):
+        assert rpb.cash_cost(self.ROWS) == pytest.approx(2.0 * 0.30 - 1.5 * 0.10)
+
+    def test_horizon_end_soc_is_the_last_slot_in_kwh(self):
+        expected = 80.0 * rpb.BATTERY_CAPACITY_KWH / 100
+        assert rpb.horizon_end_soc_kwh(self.ROWS) == pytest.approx(expected)
+        assert rpb.horizon_end_soc_kwh([]) is None
+
+    def test_every_arm_of_a_baseline_carries_both_figures(self):
+        capture = REPO_ROOT / PRECHARGE_DAY
+        document = json.loads(rpb.baseline_path(capture).read_text())
+        for arm, record in document["arms"].items():
+            assert record["cash_cost"] == pytest.approx(
+                rpb.cash_cost(record["decisions"]), abs=1e-5
+            ), arm
+            assert record["horizon_end_soc_kwh"] == pytest.approx(
+                rpb.horizon_end_soc_kwh(record["decisions"]), abs=1e-5
+            ), arm
+
+    def test_a_changed_cash_cost_is_a_diff(self):
+        capture = REPO_ROOT / PRECHARGE_DAY
+        expected = json.loads(rpb.baseline_path(capture).read_text())
+        actual = json.loads(json.dumps(expected))
+        actual["arms"]["strict"]["cash_cost"] += 1.0
+        actual["arms"]["strict"]["horizon_end_soc_kwh"] -= 1.0
+
+        differences = rpb.diff(expected, actual)
+
+        assert any(line.startswith("[strict] cash_cost:") for line in differences)
+        assert any(
+            line.startswith("[strict] horizon_end_soc_kwh:") for line in differences
+        )
