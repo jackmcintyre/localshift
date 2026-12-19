@@ -615,3 +615,28 @@ class TestTheLiveLikeArmIsSensitiveToItsSeeds:
 
         for arm in ("captured", "strict"):
             assert rpb.replay(scenario, arm) == expected["arms"][arm], arm
+
+
+class TestTheLiveLikeArmTuning:
+    """#1338: the live_like arm runs the reference install's tuning, from one block."""
+
+    def test_the_arm_reads_its_tuning_from_the_declared_block(self):
+        overrides, _switches = rpb.ARMS[LIVE_LIKE]
+
+        for key, value in rpb.LIVE_LIKE_TUNING.items():
+            assert overrides[key] == value, key
+
+    def test_the_arm_carries_the_current_reference_values(self):
+        assert rpb.LIVE_LIKE_TUNING["battery_target"] == 100
+        assert rpb.LIVE_LIKE_TUNING["minimum_target_soc"] == 10
+        assert rpb.LIVE_LIKE_TUNING["max_pre_charge_price"] == 0.30
+
+    def test_the_strict_arm_keeps_the_2026_09_08_tuning(self):
+        overrides, _switches = rpb.ARMS["strict"]
+
+        assert overrides["battery_target"] == 95
+        assert overrides["minimum_target_soc"] == 5
+        assert overrides["max_pre_charge_price"] == 0.20
+
+    def test_the_captured_arm_is_left_alone(self):
+        assert rpb.ARMS["captured"] == ({}, {})
