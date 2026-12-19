@@ -576,26 +576,10 @@ class LocalShiftOptionsFlow(OptionsFlow):
             CONF_PRICING_DATA_SOURCE,
             DEFAULT_PRICING_DATA_SOURCE,
         )
-        # Issue #955: keep the forecast mapping keys in the values handed to
-        # build_pricing_schema so the user's stored entities survive as form
-        # defaults. Only the three price/spike entities are stripped, because
-        # build_pricing_schema re-derives those from the pricing source prefix.
-        # Stripping the forecast keys left them Required with a default of ''
-        # under a non-Express source, which the entity selector rejects and the
-        # Entity Mappings step could then never be submitted.
-        pricing_values = {
-            k: v
-            for k, v in values.items()
-            if k
-            not in (
-                CONF_PRICING_GENERAL_PRICE,
-                CONF_PRICING_FEED_IN_PRICE,
-                CONF_PRICING_PRICE_SPIKE,
-            )
-        }
-        pricing_schema = build_pricing_schema(
-            pricing_values, pricing_source=pricing_source
-        )
+        # Issue #955 / #1233: hand build_pricing_schema the whole stored mapping,
+        # so every stored entity id (price, spike and forecast) survives as the
+        # form default instead of being replaced by a derived one.
+        pricing_schema = build_pricing_schema(values, pricing_source=pricing_source)
         solcast_schema = build_solcast_schema(
             notify_services, weather_entities, values, include_notify=False
         )

@@ -455,9 +455,9 @@ class TestPricingStep:
         mock_hass.states.get = mock_get_state
 
         user_input = {
-            CONF_PRICING_GENERAL_PRICE: "sensor.amber_express_100h_general_price",
-            CONF_PRICING_FEED_IN_PRICE: "sensor.amber_express_100h_feed_in_price",
-            CONF_PRICING_PRICE_SPIKE: "binary_sensor.amber_express_100h_price_spike",
+            CONF_PRICING_GENERAL_PRICE: "sensor.amber_express_example_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.amber_express_example_feed_in_price",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.amber_express_example_price_spike",
         }
 
         result = await flow.async_step_pricing(user_input)
@@ -735,13 +735,13 @@ class TestOptionsFlow:
             CONF_TESLEMETRY_BATTERY_POWER: "sensor.teslemetry_battery_power",
             CONF_TESLEMETRY_SOLAR_POWER: "sensor.teslemetry_solar_power",
             CONF_TESLEMETRY_LOAD_POWER: "sensor.teslemetry_load_power",
-            CONF_PRICING_GENERAL_PRICE: "sensor.100h_general_price",
-            CONF_PRICING_FEED_IN_PRICE: "sensor.100h_feed_in_price",
-            # Issue #992: deliberately NOT the id the '100h' prefix would
-            # derive, so a preserved mapping and a substituted guess differ.
+            CONF_PRICING_GENERAL_PRICE: "sensor.my_site_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.my_site_feed_in_price",
+            # Issue #992: a mapping that follows no naming convention, so a
+            # preserved mapping and a substituted guess differ.
             CONF_PRICING_GENERAL_FORECAST: "sensor.my_site_general_forecast",
             CONF_PRICING_FEED_IN_FORECAST: "sensor.my_site_feed_in_forecast",
-            CONF_PRICING_PRICE_SPIKE: "binary_sensor.100h_price_spike",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.my_site_price_spike",
             CONF_SOLCAST_FORECAST_TODAY: "sensor.solcast_forecast_today",
             CONF_SOLCAST_FORECAST_TOMORROW: "sensor.solcast_forecast_tomorrow",
         }
@@ -757,6 +757,11 @@ class TestOptionsFlow:
         assert (
             defaults[CONF_PRICING_FEED_IN_FORECAST] == "sensor.my_site_feed_in_forecast"
         )
+        # Issue #1233: the price and spike ids are the entry's own, not a
+        # prefix-derived guess.
+        assert defaults[CONF_PRICING_GENERAL_PRICE] == "sensor.my_site_general_price"
+        assert defaults[CONF_PRICING_FEED_IN_PRICE] == "sensor.my_site_feed_in_price"
+        assert defaults[CONF_PRICING_PRICE_SPIKE] == "binary_sensor.my_site_price_spike"
 
         # The pre-filled form must validate — this is what the frontend submits.
         schema(defaults)
@@ -787,13 +792,13 @@ class TestOptionsFlow:
             CONF_TESLEMETRY_BATTERY_POWER: "sensor.teslemetry_battery_power",
             CONF_TESLEMETRY_SOLAR_POWER: "sensor.teslemetry_solar_power",
             CONF_TESLEMETRY_LOAD_POWER: "sensor.teslemetry_load_power",
-            CONF_PRICING_GENERAL_PRICE: "sensor.100h_general_price",
-            CONF_PRICING_FEED_IN_PRICE: "sensor.100h_feed_in_price",
-            # Issue #992: deliberately NOT the id the '100h' prefix would
-            # derive, so a preserved mapping and a substituted guess differ.
+            CONF_PRICING_GENERAL_PRICE: "sensor.amber_example_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.amber_example_feed_in_price",
+            # Issue #992: a mapping that follows no naming convention, so a
+            # preserved mapping and a substituted guess differ.
             CONF_PRICING_GENERAL_FORECAST: "sensor.my_site_general_forecast",
             CONF_PRICING_FEED_IN_FORECAST: "sensor.my_site_feed_in_forecast",
-            CONF_PRICING_PRICE_SPIKE: "binary_sensor.100h_price_spike",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.amber_example_price_spike",
             CONF_SOLCAST_FORECAST_TODAY: "sensor.solcast_forecast_today",
             CONF_SOLCAST_FORECAST_TOMORROW: "sensor.solcast_forecast_tomorrow",
         }
@@ -919,13 +924,13 @@ class TestEntityMappingsStep:
             CONF_TESLEMETRY_BATTERY_POWER: "sensor.teslemetry_battery_power",
             CONF_TESLEMETRY_SOLAR_POWER: "sensor.teslemetry_solar_power",
             CONF_TESLEMETRY_LOAD_POWER: "sensor.teslemetry_load_power",
-            CONF_PRICING_GENERAL_PRICE: "sensor.100h_general_price",
-            CONF_PRICING_FEED_IN_PRICE: "sensor.100h_feed_in_price",
-            # Issue #992: deliberately NOT the id the '100h' prefix would
-            # derive, so a preserved mapping and a substituted guess differ.
+            CONF_PRICING_GENERAL_PRICE: "sensor.amber_example_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.amber_example_feed_in_price",
+            # Issue #992: a mapping that follows no naming convention, so a
+            # preserved mapping and a substituted guess differ.
             CONF_PRICING_GENERAL_FORECAST: "sensor.my_site_general_forecast",
             CONF_PRICING_FEED_IN_FORECAST: "sensor.my_site_feed_in_forecast",
-            CONF_PRICING_PRICE_SPIKE: "binary_sensor.100h_price_spike",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.amber_example_price_spike",
             CONF_SOLCAST_FORECAST_TODAY: "sensor.solcast_forecast_today",
             CONF_SOLCAST_FORECAST_TOMORROW: "sensor.solcast_forecast_tomorrow",
         }
@@ -951,13 +956,13 @@ class TestEntityMappingsStep:
             CONF_TESLEMETRY_BATTERY_POWER: "sensor.teslemetry_battery_power",
             CONF_TESLEMETRY_SOLAR_POWER: "sensor.teslemetry_solar_power",
             CONF_TESLEMETRY_LOAD_POWER: "sensor.teslemetry_load_power",
-            CONF_PRICING_GENERAL_PRICE: "sensor.100h_general_price",
-            CONF_PRICING_FEED_IN_PRICE: "sensor.100h_feed_in_price",
-            # Issue #992: deliberately NOT the id the '100h' prefix would
-            # derive, so a preserved mapping and a substituted guess differ.
+            CONF_PRICING_GENERAL_PRICE: "sensor.amber_example_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.amber_example_feed_in_price",
+            # Issue #992: a mapping that follows no naming convention, so a
+            # preserved mapping and a substituted guess differ.
             CONF_PRICING_GENERAL_FORECAST: "sensor.my_site_general_forecast",
             CONF_PRICING_FEED_IN_FORECAST: "sensor.my_site_feed_in_forecast",
-            CONF_PRICING_PRICE_SPIKE: "binary_sensor.100h_price_spike",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.amber_example_price_spike",
             CONF_SOLCAST_FORECAST_TODAY: "sensor.solcast_forecast_today",
             CONF_SOLCAST_FORECAST_TOMORROW: "sensor.solcast_forecast_tomorrow",
         }

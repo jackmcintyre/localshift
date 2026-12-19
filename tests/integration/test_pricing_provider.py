@@ -183,7 +183,7 @@ class TestPricingProviderIntegration:
         }
         hass.states.get.return_value = detailed_state
 
-        slots = provider.read_forecasts(hass, "sensor.amber_express_100h_general_price")
+        slots = provider.read_forecasts(hass, "sensor.amber_express_example_general_price")
 
         assert len(slots) == 2
         assert slots[0].is_spike is True

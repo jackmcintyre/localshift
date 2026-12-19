@@ -391,7 +391,7 @@ def create_default_entity_states(
 
     Entity IDs match DEFAULT_ENTITY_IDS in const.py:
     - Teslemetry: my_home_* entities
-    - Pricing: 100h_* entities (Amber Electric)
+    - Pricing: amber_example_* entities (Amber Electric)
     - Solcast: solcast_pv_forecast_* entities
 
     Args:

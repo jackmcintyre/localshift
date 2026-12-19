@@ -32,7 +32,7 @@ def parse_slot_time(time_str: str, ha_timezone: str) -> datetime | None:
     """Parse Amber timestamp and convert to HA local timezone.
 
     Handles both UTC (+00:00) and local timezone timestamps from Amber.
-    - Amber (100H General Forecast) uses UTC timestamps.
+    - Amber (the original integration) uses UTC timestamps.
     - Amber Express uses local Sydney time timestamps.
 
     This function ensures consistent timezone handling by always converting

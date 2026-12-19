@@ -28,7 +28,7 @@
  *   dw_start: "15:00"   # demand window (peak) start, local time; used only
  *   dw_end: "21:00"     # when the plan's decisions carry no is_demand_window
  *
- * Note: deploy.sh copies this file with the integration, but HA only serves
+ * Note: this file ships inside the integration folder, but HA only serves
  * /local/ from <ha-config>/www — copy it there (step 1) when updating.
  */
 
