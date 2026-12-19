@@ -189,13 +189,19 @@ def stale_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
     )
 
 
-_UNREPORTING_STATUSES = frozenset({"stale", "unavailable", "missing"})
+# One failed cloud poll leaves the inputs unavailable for about 30 s, so an
+# unavailable or missing input counts only once it has failed twice running (the
+# medium tick makes that about 10 minutes for a real unload). Stale is already
+# a time threshold.
+_DROPOUT_STATUSES = frozenset({"unavailable", "missing"})
+_DROPOUT_MIN_FAILURES = 2
 
 
 def unreporting_battery_inputs(entity_health: dict[str, Any] | None) -> list[str]:
     """Return the sorted battery input keys that are stale, unavailable or missing.
 
-    Used by the repair issue (#1353). The plan summary keeps using
+    Unavailable or missing counts only at ``consecutive_failures`` >= 2, so a
+    single failed poll does not raise the issue. Used by the repair issue (#1353). The plan summary keeps using
     ``stale_battery_inputs``: an unavailable SOC already fails the readiness gate.
     """
     return sorted(
@@ -203,7 +209,13 @@ def unreporting_battery_inputs(entity_health: dict[str, Any] | None) -> list[str
         for key, entry in (entity_health or {}).items()
         if key in BATTERY_INPUT_KEYS
         and isinstance(entry, dict)
-        and entry.get("status") in _UNREPORTING_STATUSES
+        and (
+            entry.get("status") == "stale"
+            or (
+                entry.get("status") in _DROPOUT_STATUSES
+                and (entry.get("consecutive_failures") or 0) >= _DROPOUT_MIN_FAILURES
+            )
+        )
     )
 
 
