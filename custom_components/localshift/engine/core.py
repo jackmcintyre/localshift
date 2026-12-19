@@ -2195,7 +2195,10 @@ class DPPlanner:
                 inputs.initial_soc_pct, inputs.slots, config, demand_bounds
             )
 
-            return max(0.0, target - max_soc_in_dw)
+            # In-window SOC only (#1270). No window slot at all: fall through to the
+            # SOC the plan enters the window with.
+            if max_soc_in_dw != float("-inf"):
+                return max(0.0, target - max_soc_in_dw)
 
         if terminal_penalty_idx < len(decisions):
             terminal_soc = self._dw_entry_soc(decisions, terminal_penalty_idx)

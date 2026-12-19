@@ -44,7 +44,8 @@ def discounted_in_window_solar_soc(
 
     The value ``can_solar_reach_target`` compares with the target. Independent of
     the ``allow_dw_entry_under_target`` switch so it can be published for display
-    whether or not the switch is on. None when there is no demand window.
+    whether or not the switch is on. None when there is no demand window or no slot of
+    it inside the horizon.
     """
     from custom_components.localshift.engine.dp_math import (
         _simulate_max_soc_in_demand_window,
@@ -58,8 +59,9 @@ def discounted_in_window_solar_soc(
         slots,
         config,
         demand_bounds,
-        include_start_soc=False,
     )
+    if max_soc_in_dw == float("-inf"):
+        return None
     start = inputs.initial_soc_pct
     accuracy = max(0.0, min(1.0, config.solar_forecast_accuracy))
     if max_soc_in_dw < start:
