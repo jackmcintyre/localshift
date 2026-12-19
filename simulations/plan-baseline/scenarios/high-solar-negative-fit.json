@@ -24,7 +24,7 @@
     },
     "optimizer_last_apply_status": "ready_to_apply",
     "optimizer_precharge_backstop_active": false,
-    "planner_export_floor_pct": 15.0,
+    "planner_export_floor_pct": 22.017544,
     "planner_threshold_used": 0.15,
     "solar_can_reach_target": true,
     "solar_can_reach_target_in_dw": false
@@ -60,7 +60,7 @@
     "dw_entry_soc_pct": null,
     "enabled": true,
     "error_message": null,
-    "export_floor_pct": 15.0,
+    "export_floor_pct": 22.0,
     "forecast_accuracy": null,
     "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
@@ -136,9 +136,9 @@
    },
    "swallowed_failures": [],
    "decisions": [
-    ["2026-02-16T20:00:00+11:00", 30, "hold", "IDLE", 44.44, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 15.0],
-    ["2026-02-16T20:30:00+11:00", 30, "hold", "IDLE", 42.88, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 15.0],
-    ["2026-02-16T21:00:00+11:00", 30, "hold", "IDLE", 41.32, 0.0, 0.0, 0.0, 0.2, 0.16, 0.06, 15.0],
+    ["2026-02-16T20:00:00+11:00", 30, "hold", "IDLE", 44.44, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 22.0],
+    ["2026-02-16T20:30:00+11:00", 30, "hold", "IDLE", 42.88, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 19.7],
+    ["2026-02-16T21:00:00+11:00", 30, "hold", "IDLE", 41.32, 0.0, 0.0, 0.0, 0.2, 0.16, 0.06, 17.3],
     ["2026-02-16T21:30:00+11:00", 30, "hold", "IDLE", 39.76, 0.0, 0.0, 0.0, 0.2, 0.16, 0.06, 15.0],
     ["2026-02-16T22:00:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 38.2, 0.0, 0.0, 0.0, 0.2, 0.15, 0.05, 15.0],
     ["2026-02-16T22:30:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 36.64, 0.0, 0.0, 0.0, 0.2, 0.15, 0.05, 15.0],
@@ -187,7 +187,7 @@
     },
     "optimizer_last_apply_status": "ready_to_apply",
     "optimizer_precharge_backstop_active": false,
-    "planner_export_floor_pct": 5.0,
+    "planner_export_floor_pct": 7.339181,
     "planner_threshold_used": 0.16,
     "solar_can_reach_target": true,
     "solar_can_reach_target_in_dw": false
@@ -222,7 +222,7 @@
     "dw_entry_soc_pct": null,
     "enabled": true,
     "error_message": null,
-    "export_floor_pct": 5.0,
+    "export_floor_pct": 7.3,
     "forecast_accuracy": null,
     "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
@@ -297,7 +297,7 @@
    },
    "swallowed_failures": [],
    "decisions": [
-    ["2026-02-16T20:00:00+11:00", 30, "hold", "IDLE", 44.44, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 5.0],
+    ["2026-02-16T20:00:00+11:00", 30, "hold", "IDLE", 44.44, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 7.3],
     ["2026-02-16T20:30:00+11:00", 30, "hold", "IDLE", 42.88, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 5.0],
     ["2026-02-16T21:00:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 41.32, 0.0, 0.0, 0.0, 0.2, 0.16, 0.06, 5.0],
     ["2026-02-16T21:30:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 39.76, 0.0, 0.0, 0.0, 0.2, 0.16, 0.06, 5.0],
@@ -365,7 +365,7 @@
     },
     "optimizer_last_apply_status": "ready_to_apply",
     "optimizer_precharge_backstop_active": false,
-    "planner_export_floor_pct": 5.0,
+    "planner_export_floor_pct": 7.339181,
     "planner_threshold_used": 0.16,
     "solar_can_reach_target": true,
     "solar_can_reach_target_in_dw": false
@@ -407,7 +407,7 @@
     "dw_entry_soc_pct": null,
     "enabled": true,
     "error_message": null,
-    "export_floor_pct": 5.0,
+    "export_floor_pct": 7.3,
     "forecast_accuracy": null,
     "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
@@ -482,7 +482,7 @@
    },
    "swallowed_failures": [],
    "decisions": [
-    ["2026-02-16T20:00:00+11:00", 30, "hold", "IDLE", 44.44, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 5.0],
+    ["2026-02-16T20:00:00+11:00", 30, "hold", "IDLE", 44.44, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 7.3],
     ["2026-02-16T20:30:00+11:00", 30, "hold", "IDLE", 42.88, 0.0, 0.0, 0.0, 0.2, 0.18, 0.08, 5.0],
     ["2026-02-16T21:00:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 40.73, 0.0, 0.0, 0.0, 0.277, 0.16, 0.06, 5.0],
     ["2026-02-16T21:30:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 38.57, 0.0, 0.0, 0.0, 0.277, 0.16, 0.06, 5.0],

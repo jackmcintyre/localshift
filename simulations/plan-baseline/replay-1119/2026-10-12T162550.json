@@ -44,7 +44,7 @@
      "SOLAR_SURPLUS_CAPTURE": 4,
      "TARGET_SHORTFALL_RISK": 6
     },
-    "states_explored": 8799,
+    "states_explored": 8796,
     "success": true,
     "terminal_shortfall_pct": 0.8,
     "total_slots": 54
@@ -187,8 +187,8 @@
     ["2026-10-13T13:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 66.56, 1.9025, 0.0, 0.0, 0.253, 0.1596, 0.0751, 10.0],
     ["2026-10-13T14:00:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 83.6, 2.7525, 0.0, 0.0, 0.253, 0.1552, 0.0711, 10.0],
     ["2026-10-13T14:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 94.2, 1.8078, 0.0, 0.0, 0.253, 0.1577, 0.0733, 10.0],
-    ["2026-10-13T15:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 74.71, 0.0, 2.2475, 0.0, 0.253, 0.1641, 0.0914, 10.0],
-    ["2026-10-13T15:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 55.21, 0.0, 2.2475, 0.0, 0.253, 0.1629, 0.0903, 10.0],
+    ["2026-10-13T15:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 74.71, 0.0, 2.2475, 0.0, 0.253, 0.1641, 0.0914, 15.4],
+    ["2026-10-13T15:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 55.21, 0.0, 2.2475, 0.0, 0.253, 0.1629, 0.0903, 12.5],
     ["2026-10-13T16:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 35.72, 0.0, 2.2896, 0.0, 0.21, 0.1641, 0.13, 10.0]
    ]
   },
@@ -233,7 +233,7 @@
      "SOLAR_SURPLUS_CAPTURE": 5,
      "TARGET_SHORTFALL_RISK": 6
     },
-    "states_explored": 8806,
+    "states_explored": 8803,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 54
@@ -376,8 +376,8 @@
     ["2026-10-13T13:30:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 73.15, 2.7525, 0.0, 0.0, 0.253, 0.1596, 0.0751, 5.0],
     ["2026-10-13T14:00:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 90.19, 2.7525, 0.0, 0.0, 0.253, 0.1552, 0.0711, 5.0],
     ["2026-10-13T14:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 97.76, 1.3637, 0.0, 0.0, 0.253, 0.1577, 0.0733, 5.0],
-    ["2026-10-13T15:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 78.26, 0.0, 2.2475, 0.0, 0.253, 0.1641, 0.0914, 5.0],
-    ["2026-10-13T15:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 58.77, 0.0, 2.2475, 0.0, 0.253, 0.1629, 0.0903, 5.0],
+    ["2026-10-13T15:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 78.26, 0.0, 2.2475, 0.0, 0.253, 0.1641, 0.0914, 10.4],
+    ["2026-10-13T15:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 58.77, 0.0, 2.2475, 0.0, 0.253, 0.1629, 0.0903, 7.5],
     ["2026-10-13T16:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 39.28, 0.0, 2.2896, 0.0, 0.21, 0.1641, 0.13, 5.0]
    ]
   },
@@ -446,7 +446,7 @@
      "SOLAR_SURPLUS_CAPTURE": 4,
      "TARGET_SHORTFALL_RISK": 6
     },
-    "states_explored": 8739,
+    "states_explored": 8735,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 54
@@ -589,8 +589,8 @@
     ["2026-10-13T13:30:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 73.15, 2.708, 0.0, 0.0, 0.208, 0.1596, 0.0751, 5.0],
     ["2026-10-13T14:00:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 90.19, 2.7143, 0.0, 0.0, 0.214, 0.1552, 0.0711, 5.0],
     ["2026-10-13T14:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 97.76, 1.3287, 0.0, 0.0, 0.217, 0.1577, 0.0733, 5.0],
-    ["2026-10-13T15:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 78.26, 0.0, 2.2542, 0.0, 0.246, 0.1641, 0.0914, 5.0],
-    ["2026-10-13T15:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 58.77, 0.0, 2.24, 0.0, 0.26, 0.1629, 0.0903, 5.0],
+    ["2026-10-13T15:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 78.26, 0.0, 2.2542, 0.0, 0.246, 0.1641, 0.0914, 11.2],
+    ["2026-10-13T15:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 58.77, 0.0, 2.24, 0.0, 0.26, 0.1629, 0.0903, 8.2],
     ["2026-10-13T16:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 39.28, 0.0, 2.2291, 0.0, 0.271, 0.1641, 0.13, 5.0]
    ]
   }
