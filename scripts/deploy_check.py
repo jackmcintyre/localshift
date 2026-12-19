@@ -36,7 +36,11 @@ Operator edits (#1268). The config entry's modified_at is read from HA (a
 read-only GET of /api/config/config_entries/entry). When it falls after the
 before dump's pulled_at and before the restart, an operator edit happened
 between baseline and restart: undeclared config_options changes and a DW entry
-drop are then reported as informational ("PASS ... informational"). It is
+drop are then reported as informational ("PASS ... informational"). A DW drop is
+excused only when the planner's own config_options (the summary attribute)
+differ between the dumps as well: a notify, weather or dry-run edit, or a
+switch entity flip that is not in config_options, does not excuse it (declare
+those in expected-changes.json). It is
 entry-wide, not per option, and a change with no readable timestamp, one
 before the baseline, or one after the restart (a startup migration) still
 fails, as does a declared change whose values do not match.
@@ -536,16 +540,24 @@ def check_plan(
             detail += f" (below target {target} - {DW_ENTRY_TOLERANCE_PCT})"
         checks.append(Check("projected DW entry", not below, detail))
     else:
-        checks.append(_same_window_dw_entry(dw_before, dw_after, edit_evidence))
+        options_changed = _attrs(before, SUMMARY).get("config_options") != _attrs(
+            after, SUMMARY
+        ).get("config_options")
+        checks.append(
+            _same_window_dw_entry(dw_before, dw_after, edit_evidence, options_changed)
+        )
     return checks
 
 
-def _same_window_dw_entry(dw_before, dw_after, edit_evidence) -> Check:
+def _same_window_dw_entry(
+    dw_before, dw_after, edit_evidence, options_changed: bool = False
+) -> Check:
     """Same window: fail only on a drop beyond the tolerance (#1268).
 
     A rise is never a failure. A drop beyond the tolerance is informational,
-    not a failure, only when ``edit_evidence`` shows a planner input changed
-    after the baseline.
+    not a failure, only when ``edit_evidence`` proves an edit after the baseline
+    AND the planner's config_options differ between the dumps (``options_changed``):
+    an edit the planner does not read cannot explain a drop.
     """
     name = "projected DW entry"
     # Both null is legitimate: no demand window left in the horizon.
@@ -561,11 +573,11 @@ def _same_window_dw_entry(dw_before, dw_after, edit_evidence) -> Check:
         return Check(name, True, detail)
     if drop <= DW_ENTRY_TOLERANCE_PCT:
         return Check(name, True, detail)
-    if edit_evidence:
+    if edit_evidence and options_changed:
         return Check(
             name,
             True,
-            f"{detail} (drop, informational: a planner input changed; {edit_evidence})",
+            f"{detail} (drop, informational: a planner option changed; {edit_evidence})",
         )
     return Check(name, False, f"{detail} (drop beyond {DW_ENTRY_TOLERANCE_PCT})")
 

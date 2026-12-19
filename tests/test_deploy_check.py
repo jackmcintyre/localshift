@@ -1833,9 +1833,32 @@ def test_dw_entry_drop_beyond_tolerance_with_no_input_change_fails():
     assert not check.ok and "drop beyond" in check.detail
 
 
-def test_dw_entry_drop_beyond_tolerance_after_a_switch_flip_is_informational():
-    check = _dw_run(100.0, 73.0, modified_at=EDIT_BETWEEN)
+def test_dw_entry_drop_with_identical_options_fails_despite_a_recent_edit():
+    """A notify, weather or dry-run edit the planner does not read excuses nothing."""
+    check = _dw_run(100.0, 40.0, modified_at=EDIT_BETWEEN)
+    assert not check.ok and "drop beyond" in check.detail
+
+
+def test_dw_entry_drop_after_a_planner_option_changed_is_informational():
+    before, after = _dw_pair(100.0, 73.0)
+    before[dc.SUMMARY]["attributes"]["config_options"]["battery_target"] = 95.0
+    after[dc.SUMMARY]["attributes"]["config_options"]["battery_target"] = 80.0
+    checks = _run(
+        before=before,
+        after=after,
+        baseline_at=_local(*BASELINE),
+        config_modified_at=_local(*EDIT_BETWEEN),
+    )
+    check = next(c for c in checks if c.name == "projected DW entry")
     assert check.ok and "drop, informational" in check.detail
+
+
+def test_dw_entry_drop_after_a_planner_option_changed_without_proof_fails():
+    before, after = _dw_pair(100.0, 73.0)
+    after[dc.SUMMARY]["attributes"]["config_options"]["battery_target"] = 80.0
+    checks = _run(before=before, after=after, baseline_at=_local(*BASELINE))
+    check = next(c for c in checks if c.name == "projected DW entry")
+    assert not check.ok
 
 
 @pytest.mark.parametrize(
@@ -1844,7 +1867,16 @@ def test_dw_entry_drop_beyond_tolerance_after_a_switch_flip_is_informational():
     ids=["no-timestamp", "before-the-baseline", "after-the-restart"],
 )
 def test_dw_entry_drop_without_a_provable_edit_still_fails(modified_at):
-    assert not _dw_run(100.0, 73.0, modified_at=modified_at).ok
+    before, after = _dw_pair(100.0, 73.0)
+    after[dc.SUMMARY]["attributes"]["config_options"]["battery_target"] = 80.0
+    checks = _run(
+        before=before,
+        after=after,
+        baseline_at=_local(*BASELINE),
+        config_modified_at=_local(*modified_at) if modified_at else None,
+    )
+    check = next(c for c in checks if c.name == "projected DW entry")
+    assert not check.ok
 
 
 def _config_run(modified_at, *, declared=None):
@@ -1942,7 +1974,9 @@ def test_the_config_entry_read_without_credentials_is_no_proof(monkeypatch):
     assert _REAL_FETCH() is None
 
 
-@pytest.fixture(autouse=True)
-def _no_live_config_entry_read(monkeypatch):
-    """The check reads the config entry over the API; tests never reach HA."""
-    monkeypatch.setattr(dc, "fetch_config_entry_modified", lambda *a, **k: None)
+def test_the_suite_blocks_live_ha_access_by_default():
+    import urllib.request
+
+    with pytest.raises(AssertionError, match="live HA"):
+        urllib.request.urlopen("http://ha.invalid:8123/api/")
+    assert dc.fetch_config_entry_modified() is None
