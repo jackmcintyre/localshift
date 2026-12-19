@@ -71,6 +71,9 @@ class EntityMonitor:
         # while no issue is raised. Compared each check so a steady state
         # touches the registry once, not every tick.
         self._stale_inputs_raised: tuple[str, ...] | None = None
+        # An issue raised by an earlier instance (reload, crash) is not ours to
+        # remember, so the first sync after start always reconciles it.
+        self._repair_reconciled = False
 
     def read_all_external_state(self) -> None:
         """Read current state of all monitored external entities."""
@@ -154,10 +157,12 @@ class EntityMonitor:
         stale = tuple(stale_battery_inputs(entity_health))
         if stale and self._coordinator._is_in_startup_grace():
             return
-        if stale == (self._stale_inputs_raised or ()):
+        if self._repair_reconciled and stale == (self._stale_inputs_raised or ()):
             return
         hass = self._coordinator.hass
+        self._repair_reconciled = True
         if not stale:
+            # A no-op when nothing is raised.
             ir.async_delete_issue(hass, DOMAIN, STALE_INPUTS_ISSUE_ID)
             self._stale_inputs_raised = None
             return
@@ -173,6 +178,11 @@ class EntityMonitor:
             },
         )
         self._stale_inputs_raised = stale
+
+    def clear_stale_inputs_repair(self) -> None:
+        """Delete the repair issue on unload, so it cannot outlive the integration."""
+        ir.async_delete_issue(self._coordinator.hass, DOMAIN, STALE_INPUTS_ISSUE_ID)
+        self._stale_inputs_raised = None
 
     def _apply_synthetic_slot_health(self) -> None:
         """Escalate a sustained synthetic-slot-0 rate into integration_status.

@@ -78,7 +78,8 @@ class TestStaleInputsRepair:
             )
 
         ir.async_create_issue.assert_not_called()
-        ir.async_delete_issue.assert_not_called()
+        # First sync reconciles any issue an earlier instance left behind.
+        ir.async_delete_issue.assert_called_once()
 
     def test_silent_reserve_does_not_raise_it(self) -> None:
         monitor = _monitor()
@@ -111,3 +112,32 @@ class TestStaleInputsRepair:
         assert ir.async_create_issue.call_args.kwargs["translation_placeholders"] == {
             "inputs": "battery power, battery state of charge"
         }
+
+
+class TestRepairOutlivesNothing:
+    """An issue left by an earlier instance or an unloaded entry is removed."""
+
+    def test_unload_deletes_a_raised_issue(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(_health(**{CONF_TESLEMETRY_SOC: "stale"}))
+            monitor.clear_stale_inputs_repair()
+
+        ir.async_delete_issue.assert_called_once()
+        assert ir.async_delete_issue.call_args.args[1:] == (
+            DOMAIN,
+            STALE_INPUTS_ISSUE_ID,
+        )
+
+    def test_fresh_monitor_deletes_a_preexisting_issue_on_first_tick(self) -> None:
+        monitor = _monitor()
+        with patch(_IR) as ir:
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_SOC: "healthy"})
+            )
+            monitor._sync_stale_inputs_repair(
+                _health(**{CONF_TESLEMETRY_SOC: "healthy"})
+            )
+
+        ir.async_delete_issue.assert_called_once()
+        ir.async_create_issue.assert_not_called()
