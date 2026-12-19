@@ -1642,27 +1642,34 @@ class TestRunwayBackstopLogsOncePerHold:
         assert len(self._records(caplog, "WARNING")) == 2
 
 
-def test_boost_minutes_is_a_number_for_every_start_soc_at_target_100():
-    """#1290: a float residue under 100 (e.g. 99.99999999999999) is 'reached', not None."""
+@pytest.mark.parametrize("target", [95.0, 98.0, 100.0])
+def test_boost_minutes_is_a_number_for_every_start_soc_when_target_is_max_soc(target):
+    """#1290: target == max_soc (the headroom cap) must read a number, not None.
+
+    A float residue under the target (e.g. 99.99999999999999) is 'reached'.
+    """
     config = OptimizerConfig(
         min_soc_pct=10.0,
-        demand_window_target_soc_pct=100.0,
+        max_soc_pct=target,
+        demand_window_target_soc_pct=target,
         charge_taper_start_pct=90.0,
         charge_taper_min_factor=0.2,
     )
     unreadable = [
         s / 1000
-        for s in range(10000, 99000, 50)
+        for s in range(10000, int(target * 1000) - 50, 50)
         if DPPlanner._boost_minutes_to_close_gap(config, s / 1000) is None
     ]
     assert unreadable == []
 
 
 def test_boost_minutes_still_none_when_target_is_unreachable():
-    """The tolerance must not turn a genuinely stalled taper into a number."""
+    """The tolerance must not turn a target above the headroom cap into a number."""
     config = OptimizerConfig(
         min_soc_pct=10.0,
+        max_soc_pct=99.9999,
         demand_window_target_soc_pct=100.0,
-        battery_capacity_kwh=0.0,
+        charge_taper_start_pct=90.0,
+        charge_taper_min_factor=0.2,
     )
     assert DPPlanner._boost_minutes_to_close_gap(config, 50.0) is None
