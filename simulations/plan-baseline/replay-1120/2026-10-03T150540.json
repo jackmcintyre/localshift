@@ -424,7 +424,7 @@
     "planner_export_floor_pct": 5.0,
     "planner_threshold_used": 0.15,
     "solar_can_reach_target": true,
-    "solar_can_reach_target_in_dw": false
+    "solar_can_reach_target_in_dw": true
    },
    "no_grant": {
     "apply_status": "ready_to_apply",
@@ -439,15 +439,15 @@
     "error_message": null,
     "planner_version": "dp_v1",
     "projected_export_kwh": 0.0,
-    "projected_import_kwh": 18.809,
-    "projected_net_cost": 1.1136,
+    "projected_import_kwh": 19.023,
+    "projected_net_cost": 1.3512,
     "reason_code_histogram": {
-     "IDLE": 45,
+     "CHEAP_IMPORT_WINDOW": 6,
+     "IDLE": 44,
      "SOC_CEILING_CONSTRAINT": 2,
-     "SOC_FLOOR_CONSTRAINT": 3,
-     "TARGET_SHORTFALL_RISK": 7
+     "SOC_FLOOR_CONSTRAINT": 5
     },
-    "states_explored": 8454,
+    "states_explored": 5283,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 57
@@ -480,11 +480,11 @@
     "negative_fit_spill_threshold": 0.25,
     "negative_fit_suppressed": false,
     "negative_fit_window_open": false,
-    "next_window_entry_soc_pct": 96.0,
+    "next_window_entry_soc_pct": null,
     "next_window_gap_min": 0.0,
-    "next_window_required_soc_pct": 95.0,
-    "next_window_tail_start_idx": 23,
-    "next_window_tail_status": "applied",
+    "next_window_required_soc_pct": null,
+    "next_window_tail_start_idx": null,
+    "next_window_tail_status": "under_target_mode",
     "parity_completeness_pct": 86.8,
     "parity_defaulted_fields": {
      "consumption_kwh": 0,
@@ -496,13 +496,13 @@
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 50.0,
     "projected_export_kwh": 0.0,
-    "projected_import_kwh": 18.809,
-    "projected_net_cost": 1.1136,
+    "projected_import_kwh": 19.023,
+    "projected_net_cost": 1.3512,
     "reason_code_histogram": {
-     "IDLE": 45,
+     "CHEAP_IMPORT_WINDOW": 6,
+     "IDLE": 44,
      "SOC_CEILING_CONSTRAINT": 2,
-     "SOC_FLOOR_CONSTRAINT": 3,
-     "TARGET_SHORTFALL_RISK": 7
+     "SOC_FLOOR_CONSTRAINT": 5
     },
     "slot0_price": {
      "buy": 0.1559,
@@ -587,14 +587,14 @@
     ["2026-10-04T09:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.514, 0.0, 0.0, 0.514, 0.0643, 0.0007, 5.0],
     ["2026-10-04T10:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.4973, 0.0, 0.0, 0.497, 0.0626, -0.0132, 5.0],
     ["2026-10-04T10:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.494, 0.0, 0.0, 0.494, 0.0602, -0.0153, 5.0],
-    ["2026-10-04T11:00:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 16.24, 2.1186, 0.0, 0.0, 0.469, 0.0581, -0.0172, 5.0],
-    ["2026-10-04T11:30:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 33.28, 2.9635, 0.0, 0.0, 0.464, 0.0572, -0.0181, 5.0],
-    ["2026-10-04T12:00:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 50.32, 2.976, 0.0, 0.0, 0.476, 0.0575, -0.0178, 5.0],
-    ["2026-10-04T12:30:00+11:00", 30, "charge_grid_boost", "TARGET_SHORTFALL_RISK", 67.36, 2.9785, 0.0, 0.0, 0.479, 0.0563, -0.0188, 5.0],
-    ["2026-10-04T13:00:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 78.6, 2.1077, 0.0, 0.0, 0.458, 0.0585, -0.0168, 5.0],
-    ["2026-10-04T13:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 89.84, 2.1035, 0.0, 0.0, 0.454, 0.0584, -0.0169, 5.0],
-    ["2026-10-04T14:00:00+11:00", 30, "hold", "IDLE", 86.51, 0.0, 0.0, 0.0, 0.428, 0.0672, -0.0089, 5.0],
-    ["2026-10-04T14:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 96.01, 1.8181, 0.0, 0.0, 0.423, 0.0693, -0.0071, 5.0]
+    ["2026-10-04T11:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.4686, 0.0, 0.0, 0.469, 0.0581, -0.0172, 5.0],
+    ["2026-10-04T11:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.4635, 0.0, 0.0, 0.464, 0.0572, -0.0181, 5.0],
+    ["2026-10-04T12:00:00+11:00", 30, "charge_grid_normal", "CHEAP_IMPORT_WINDOW", 16.24, 2.126, 0.0, 0.0, 0.476, 0.0575, -0.0178, 5.0],
+    ["2026-10-04T12:30:00+11:00", 30, "charge_grid_boost", "CHEAP_IMPORT_WINDOW", 33.28, 2.9785, 0.0, 0.0, 0.479, 0.0563, -0.0188, 5.0],
+    ["2026-10-04T13:00:00+11:00", 30, "charge_grid_boost", "CHEAP_IMPORT_WINDOW", 50.32, 2.9577, 0.0, 0.0, 0.458, 0.0585, -0.0168, 5.0],
+    ["2026-10-04T13:30:00+11:00", 30, "charge_grid_boost", "CHEAP_IMPORT_WINDOW", 67.36, 2.9535, 0.0, 0.0, 0.454, 0.0584, -0.0169, 5.0],
+    ["2026-10-04T14:00:00+11:00", 30, "charge_grid_boost", "CHEAP_IMPORT_WINDOW", 84.39, 2.9281, 0.0, 0.0, 0.428, 0.0672, -0.0089, 5.0],
+    ["2026-10-04T14:30:00+11:00", 30, "charge_grid_boost", "CHEAP_IMPORT_WINDOW", 97.89, 2.4042, 0.0, 0.0, 0.423, 0.0693, -0.0071, 5.0]
    ]
   }
  }

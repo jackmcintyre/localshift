@@ -388,7 +388,7 @@
     "planner_export_floor_pct": 5.0,
     "planner_threshold_used": 0.12,
     "solar_can_reach_target": true,
-    "solar_can_reach_target_in_dw": false
+    "solar_can_reach_target_in_dw": true
    },
    "no_grant": {
     "apply_status": "ready_to_apply",
@@ -409,7 +409,7 @@
      "IDLE": 24,
      "SOC_CEILING_CONSTRAINT": 19
     },
-    "states_explored": 3512,
+    "states_explored": 3185,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 43
@@ -446,7 +446,7 @@
     "next_window_gap_min": 660.0,
     "next_window_required_soc_pct": null,
     "next_window_tail_start_idx": null,
-    "next_window_tail_status": "gap_too_long",
+    "next_window_tail_status": "under_target_mode",
     "parity_completeness_pct": 94.2,
     "parity_defaulted_fields": {
      "consumption_kwh": 0,

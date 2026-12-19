@@ -396,7 +396,7 @@
     "planner_export_floor_pct": 5.0,
     "planner_threshold_used": 0.13,
     "solar_can_reach_target": true,
-    "solar_can_reach_target_in_dw": false
+    "solar_can_reach_target_in_dw": true
    },
    "no_grant": {
     "apply_status": "ready_to_apply",
@@ -436,7 +436,7 @@
     "error_message": null,
     "export_floor_pct": 5.0,
     "forecast_accuracy": 0.780446,
-    "hard_floor_suppressed_by_solar": true,
+    "hard_floor_suppressed_by_solar": false,
     "initial_soc_info": {
      "normalization": "none",
      "normalized_soc_pct": 91.38,
@@ -455,7 +455,7 @@
     "next_window_gap_min": 600.0,
     "next_window_required_soc_pct": null,
     "next_window_tail_start_idx": null,
-    "next_window_tail_status": "gap_too_long",
+    "next_window_tail_status": "under_target_mode",
     "parity_completeness_pct": 94.2,
     "parity_defaulted_fields": {
      "consumption_kwh": 0,
