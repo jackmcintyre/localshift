@@ -1642,6 +1642,40 @@ class TestSpikeDischargeHealthCheckReserve:
         mock_notification_service.send_health_correction_notification.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_superseded_correction_is_not_reported(
+        self,
+        state_machine,
+        coordinator_data,
+        mock_battery_controller,
+        mock_notification_service,
+        caplog,
+    ):
+        """#1295: a manual write cut the correction short: no ERROR, no notice."""
+        assert await self._command_conservative_spike(state_machine, coordinator_data)
+        coordinator_data.operation_mode = "autonomous"
+        coordinator_data.backup_reserve = 45.0
+        coordinator_data.manual_override = False
+        coordinator_data.grid_services_active = False
+        coordinator_data.storm_watch_active = False
+        state_machine._last_successful_transition = None
+        state_machine._last_health_correction = None
+        mock_battery_controller.verify_current_state = AsyncMock(return_value=False)
+        mock_battery_controller._get_entity_id.return_value = "switch.grid_charging"
+        mock_battery_controller._read_bool.return_value = True
+        mock_notification_service.send_health_correction_notification.reset_mock()
+
+        async def _superseded(*args, **kwargs):
+            state_machine._recipe_superseded = True
+            return False
+
+        state_machine._execute_mode_transition = _superseded
+
+        await state_machine._perform_health_check(coordinator_data)
+
+        mock_notification_service.send_health_correction_notification.assert_not_awaited()
+        assert "Correction FAILED" not in caplog.text
+
+    @pytest.mark.asyncio
     async def test_health_check_untracked_spike_falls_back_to_10(
         self,
         state_machine,
@@ -2086,7 +2120,7 @@ class TestGridChargingListenerCooldown:
         captured, scheduled, clock = self._arm(
             state_machine, mock_hass, mock_battery_controller, monkeypatch
         )
-        with state_machine.manual_mode_write():
+        async with state_machine.manual_mode_write():
             await self._flip(captured)
         mock_hass.services.async_call.assert_not_called()
 
@@ -2096,7 +2130,7 @@ class TestGridChargingListenerCooldown:
         assert len(scheduled) == 1
 
         clock["now"] += timedelta(minutes=1)
-        with state_machine.manual_mode_write():
+        async with state_machine.manual_mode_write():
             scheduled[0]["action"](clock["now"])
             for _ in range(3):
                 await asyncio.sleep(0)

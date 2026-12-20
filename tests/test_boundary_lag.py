@@ -1243,6 +1243,26 @@ class TestReprobeOverrideLifecycle:
         # A failed probe never reaches _record_transition_metrics.
         assert data.boundary_lag_history == {}
 
+    async def test_superseded_reprobe_is_not_reported_as_failed(
+        self, state_machine, data, caplog
+    ):
+        """#1295: a manual write cut the re-probe short; keep yielding, say nothing."""
+        detected_at = dt_aware(2026, 8, 27, 6, 0, 0)
+        await self._arm_override(state_machine, data, detected_at)
+
+        async def _superseded(*args, **kwargs):
+            state_machine._recipe_superseded = True
+            return False
+
+        state_machine._execute_mode_transition = _superseded
+
+        should_skip = await state_machine._handle_tesla_override_state(
+            data, detected_at + timedelta(minutes=31)
+        )
+
+        assert should_skip is True
+        assert "Re-probe failed" not in caplog.text
+
     async def test_override_cleared_when_reprobe_raises(self, state_machine, data):
         detected_at = dt_aware(2026, 8, 27, 6, 0, 0)
         await self._arm_override(state_machine, data, detected_at)

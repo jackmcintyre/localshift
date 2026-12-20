@@ -1049,13 +1049,14 @@ class LocalShiftCoordinator:
 
         # Issue #1160: mark the write in flight, as automated transitions do,
         # so the grid-charging listener does not revert it against the old
-        # commanded mode.
+        # commanded mode. Issue #1295: it also takes the evaluation lock, so an
+        # automated recipe in flight is cancelled and this write lands last.
         in_flight = (
             self._state_machine.manual_mode_write()
             if self._state_machine is not None
             else nullcontext()
         )
-        with in_flight:
+        async with in_flight:
             if mode == BatteryMode.SELF_CONSUMPTION:
                 success = await self._battery_controller.set_self_consumption(
                     self.data, dry_run
@@ -1109,7 +1110,14 @@ class LocalShiftCoordinator:
             # Setup has not finished: nothing is running, so there is nothing to
             # write and the switch must still be able to turn automation off.
             return True
-        return await self._battery_controller.set_self_consumption(self.data, False)
+        in_flight = (
+            self._state_machine.manual_mode_write()
+            if self._state_machine is not None
+            else nullcontext()
+        )
+        # Issue #1295: serialised with evaluations, as a select pick is.
+        async with in_flight:
+            return await self._battery_controller.set_self_consumption(self.data, False)
 
     # ------------------------------------------------------------------
     # Helper methods
