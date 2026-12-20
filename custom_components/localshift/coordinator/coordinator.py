@@ -1099,13 +1099,17 @@ class LocalShiftCoordinator:
 
         return success
 
-    async def async_set_self_consumption(self) -> None:
+    async def async_set_self_consumption(self) -> bool:
         """Set battery to self consumption mode.
 
         Used by automation switch when automation is disabled.
+        Returns True if the write landed (#1294).
         """
-        if self._battery_controller is not None:
-            await self._battery_controller.set_self_consumption(self.data, False)
+        if self._battery_controller is None:
+            # Setup has not finished: nothing is running, so there is nothing to
+            # write and the switch must still be able to turn automation off.
+            return True
+        return await self._battery_controller.set_self_consumption(self.data, False)
 
     # ------------------------------------------------------------------
     # Helper methods

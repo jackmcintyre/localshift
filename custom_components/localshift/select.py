@@ -8,6 +8,8 @@ Provides select entities for:
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
@@ -28,6 +30,7 @@ from .const import (
     BatteryMode,
 )
 from .coordinator import LocalShiftCoordinator
+from .utils.option_restore import restore_unchanged
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +91,8 @@ class BatteryModeSelect(SelectEntity):
         # switching automation off sends nothing.
         self._manual_pick_active: bool = False
         self._held_mode: str | None = None
+        # Bumped by every pick, so a failed write can tell it was overtaken (#1294).
+        self._pick_generation = 0
         self._internal_update: bool = False
         self._last_committed_mode: str | None = None
         self._update_count: int = 0
@@ -175,7 +180,8 @@ class BatteryModeSelect(SelectEntity):
             )
             return
 
-        old_mode = self.current_option
+        self._pick_generation += 1
+        generation = self._pick_generation
 
         if option == "automatic":
             self.coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, True)
@@ -206,12 +212,15 @@ class BatteryModeSelect(SelectEntity):
             return
 
         # Manual mode
+        # What a failed write must be able to put back (#1294).
+        was_automated = self.coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED)
+        previous_options = self._entry.options
         self.coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, False)
-        new_options = {
-            **self._entry.options,
+        set_by_pick = {
             "switch_state_automation_enabled": False,
             "manual_battery_mode": option,
         }
+        new_options = {**self._entry.options, **set_by_pick}
         self.hass.config_entries.async_update_entry(self._entry, options=new_options)
         self.coordinator.set_manual_override(True, reason="user_selection")
 
@@ -225,12 +234,9 @@ class BatteryModeSelect(SelectEntity):
         # machine keeps its previous pick (set_commanded_mode runs on success).
         success = await self.coordinator.async_set_battery_mode(target_mode)
         if not success:
-            _LOGGER.warning(
-                "Failed to apply battery mode %s, reverting select to %s",
-                option,
-                old_mode,
+            await self._undo_failed_pick(
+                target_mode, was_automated, previous_options, set_by_pick, generation
             )
-            self.async_write_ha_state()
             return
 
         self._manual_mode = option
@@ -240,6 +246,63 @@ class BatteryModeSelect(SelectEntity):
                 self.coordinator._notification_service.send_manual_action_notification(
                     f"Manual {target_mode.display_name}", self.coordinator.data
                 )
+            )
+        self.async_write_ha_state()
+
+    async def _undo_failed_pick(
+        self,
+        target_mode: BatteryMode,
+        was_automated: bool,
+        previous_options: Mapping[str, Any],
+        set_by_pick: Mapping[str, Any],
+        generation: int,
+    ) -> None:
+        """Put back what a refused or unverified manual pick changed (#1294).
+
+        The pick switches automation off and sets the override before the write
+        (the write must not race a recompute), so a failure would otherwise leave
+        the battery in its last automated mode, automation off, the select
+        showing the pick, and nobody told. When automation was running it is
+        handed back: the next evaluation re-asserts the planner's mode, which is
+        the only thing that corrects a battery left mid-charge or mid-export.
+        When it was already off nothing was running, so only the saved pick is
+        restored. Either way the operator is told, through the same failed-
+        transition notice an automated write uses.
+
+        The write takes seconds, so the operator may act meanwhile. Each saved
+        key is put back only while it still holds this pick's value, and nothing
+        is rolled back at all once a later pick has overtaken this one.
+        """
+        if generation != self._pick_generation:
+            _LOGGER.warning(
+                "Manual battery mode %s failed to apply, but a later pick has "
+                "taken over; leaving its state alone",
+                target_mode.value,
+            )
+            return
+        # Ours only while the live switch and its saved option still say off:
+        # the operator picking "automatic" or flipping the switch mid-write
+        # already handed control back.
+        still_ours = not self.coordinator.get_switch_state(
+            SWITCH_AUTOMATION_ENABLED
+        ) and not self._entry.options.get("switch_state_automation_enabled", True)
+        _LOGGER.error(
+            "Manual battery mode %s failed to apply; %s",
+            target_mode.value,
+            "returning control to automation"
+            if was_automated and still_ours
+            else "leaving the saved pick as it was",
+        )
+        restored = restore_unchanged(self._entry.options, previous_options, set_by_pick)
+        if was_automated and still_ours:
+            # Same order as the "automatic" pick: switch and override first, then
+            # the options write that starts the recompute.
+            self.coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, True)
+            self.coordinator.set_manual_override(False, reason="manual_pick_failed")
+        self.hass.config_entries.async_update_entry(self._entry, options=restored)
+        if self.coordinator._notification_service is not None:
+            await self.coordinator._notification_service.send_transition_failed_notification(
+                target_mode, self.coordinator.data
             )
         self.async_write_ha_state()
 

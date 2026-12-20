@@ -272,6 +272,7 @@ class TestSwitchToggleRecomputeOwnership:
             seen["recomputes_when_command_started"] = (
                 real_coordinator._compute_derived_values.call_count
             )
+            return True
 
         real_coordinator.async_set_self_consumption = AsyncMock(
             side_effect=record_recomputes_at_command_time
