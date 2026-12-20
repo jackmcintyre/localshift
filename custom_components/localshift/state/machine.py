@@ -2470,8 +2470,6 @@ class StateMachine:
                     # runs on success, so a failed probe would otherwise leave the
                     # override armed and mislabel the next genuine transition.
                     self._transition_source_override = None
-                if not probe_success and self._recipe_superseded:
-                    return True  # a manual write took over: not a failed probe
                 if probe_success:
                     _LOGGER.info(
                         "[TESLA OVERRIDE] Re-probe succeeded after %s — control "
@@ -2495,9 +2493,7 @@ class StateMachine:
                         release_reason="re-probe succeeded",
                     )
                     return False
-                _LOGGER.warning(
-                    "[TESLA OVERRIDE] Re-probe failed — still yielding control."
-                )
+                self._warn_reprobe_failed()
                 return True
 
             _LOGGER.info(
@@ -2779,24 +2775,42 @@ class StateMachine:
                 self._transition_source_override = None
             self._last_health_correction = now
 
-            if not correction_success and self._recipe_superseded:
-                return  # a manual write took over: nothing to correct or report
+            await self._report_correction(correction_success, data, mismatch_details)
 
-            if correction_success:
-                _LOGGER.info(
-                    "[HEALTH CHECK] Correction successful for mode %s",
-                    self._commanded_mode.value,
-                )
-            else:
-                _LOGGER.error(
-                    "[HEALTH CHECK] Correction FAILED for mode %s - will retry after cooldown",
-                    self._commanded_mode.value,
-                )
-
-            # Send notification about health check correction (may be suppressed)
-            await self._notification_service.send_health_correction_notification(
-                self._commanded_mode, data, mismatch_details
+    def _warn_reprobe_failed(self) -> None:
+        """Warn that a Tesla re-probe failed, unless a manual write cut it short."""
+        if not self._recipe_superseded:
+            _LOGGER.warning(
+                "[TESLA OVERRIDE] Re-probe failed — still yielding control."
             )
+
+    async def _report_correction(
+        self,
+        success: bool,
+        data: CoordinatorData,
+        mismatch_details: dict[str, bool],
+    ) -> None:
+        """Log and notify the outcome of a health-check correction.
+
+        A correction a manual write cut short (Issue #1295) is neither a
+        success nor a failure: nothing is logged or sent.
+        """
+        if self._recipe_superseded:
+            return
+        if success:
+            _LOGGER.info(
+                "[HEALTH CHECK] Correction successful for mode %s",
+                self._commanded_mode.value,
+            )
+        else:
+            _LOGGER.error(
+                "[HEALTH CHECK] Correction FAILED for mode %s - will retry after cooldown",
+                self._commanded_mode.value,
+            )
+        # Send notification about health check correction (may be suppressed)
+        await self._notification_service.send_health_correction_notification(
+            self._commanded_mode, data, mismatch_details
+        )
 
     @property
     def startup_grace_until(self) -> datetime | None:
