@@ -406,9 +406,13 @@ async def test_a_later_pick_is_not_undone_by_an_earlier_failed_one() -> None:
     await _pending(first)
 
     powerwall.fail_writes = False
-    await select.async_select_option("grid_charging")
+    # Manual writes are serialised (#1295): the later pick queues behind the
+    # earlier one's write and runs once it has failed.
+    second = asyncio.create_task(select.async_select_option("grid_charging"))
+    await _pending(second)
     gate.set()
     await first
+    await second
 
     assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
     assert coordinator.data.manual_override is True
@@ -478,10 +482,13 @@ async def test_failed_first_off_does_not_undo_a_later_off() -> None:
     await _pending(first)
 
     powerwall.fail_writes = False
+    # Serialised (#1295): the later actions queue behind the first write.
     await switch.async_turn_on()
-    await switch.async_turn_off()
+    later = asyncio.create_task(switch.async_turn_off())
+    await _pending(later)
     gate.set()
     await first
+    await later
 
     assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
     assert _options(coordinator)["switch_state_automation_enabled"] is False
@@ -510,9 +517,11 @@ async def test_a_pick_landing_during_a_failing_off_is_not_undone() -> None:
 
     # The operator picks self consumption; it lands (its writes succeed).
     powerwall.fail_writes = False
-    await select.async_select_option("self_consumption")
+    pick = asyncio.create_task(select.async_select_option("self_consumption"))
+    await _pending(pick)
     gate.set()
     await off
+    await pick
 
     assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
     assert coordinator.data.manual_override is True

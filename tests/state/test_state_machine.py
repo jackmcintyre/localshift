@@ -2086,7 +2086,7 @@ class TestGridChargingListenerCooldown:
         captured, scheduled, clock = self._arm(
             state_machine, mock_hass, mock_battery_controller, monkeypatch
         )
-        with state_machine.manual_mode_write():
+        async with state_machine.manual_mode_write():
             await self._flip(captured)
         mock_hass.services.async_call.assert_not_called()
 
@@ -2096,7 +2096,7 @@ class TestGridChargingListenerCooldown:
         assert len(scheduled) == 1
 
         clock["now"] += timedelta(minutes=1)
-        with state_machine.manual_mode_write():
+        async with state_machine.manual_mode_write():
             scheduled[0]["action"](clock["now"])
             for _ in range(3):
                 await asyncio.sleep(0)

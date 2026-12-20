@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -166,6 +166,9 @@ class StateMachine:
         # Issue #1152: the task holding the evaluation lock, cancelled by stop().
         self._evaluation_task: asyncio.Task[Any] | None = None
         self._in_mode_transition: bool = False
+        # Issue #1295: the recipe in flight, so a manual write can cancel it.
+        self._transition_task: asyncio.Task[bool] | None = None
+        self._superseded_by_manual: bool = False
         self._manual_override_set_at: datetime | None = None
         # Track dynamic reserve for PROACTIVE_EXPORT mode
         self._proactive_export_reserve: float | None = None
@@ -1882,6 +1885,12 @@ class StateMachine:
         self, data: CoordinatorData, desired: BatteryMode, old_mode: BatteryMode
     ) -> None:
         """Handle failed mode transition."""
+        if self._superseded_by_manual:
+            # Issue #1295: a manual write cancelled the recipe and owns the
+            # hardware now. Not a failure to report or retry.
+            self._superseded_by_manual = False
+            self._mode_desired_since.pop(desired, None)
+            return
         _LOGGER.warning(
             "Mode transition from %s to %s failed - keeping previous commanded mode",
             old_mode.value,
@@ -1954,6 +1963,34 @@ class StateMachine:
             return False
         return True
 
+    async def _run_dispatch(
+        self,
+        target: BatteryMode,
+        data: CoordinatorData,
+        config: Any,
+        dry_run: bool,
+    ) -> bool:
+        """Run the recipe as a task a manual write can cancel (Issue #1295).
+
+        Only the recipe is cancelled, never the evaluation around it, so the
+        caller sees an ordinary failed transition and the lock is released.
+        """
+        task = asyncio.ensure_future(
+            self._dispatch_mode_transition(target, data, config, dry_run)
+        )
+        self._transition_task = task
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if not self._superseded_by_manual:
+                raise
+            _LOGGER.warning(
+                "%s recipe cancelled: a manual write took over", target.value
+            )
+            return False
+        finally:
+            self._transition_task = None
+
     async def _execute_mode_transition(
         self, data: CoordinatorData, target: BatteryMode
     ) -> bool:
@@ -1976,7 +2013,7 @@ class StateMachine:
                 _LOGGER.info("Manual mode transition completed (no commands)")
                 transition_success = True
             else:
-                transition_success = await self._dispatch_mode_transition(
+                transition_success = await self._run_dispatch(
                     target, data, config, dry_run
                 )
                 if transition_success:
@@ -2814,19 +2851,30 @@ class StateMachine:
         """Check if currently in a mode transition."""
         return self._in_mode_transition
 
-    @contextmanager
-    def manual_mode_write(self) -> Iterator[None]:
-        """Mark a manual (select) mode write as in flight (Issue #1160).
+    @asynccontextmanager
+    async def manual_mode_write(self) -> AsyncIterator[None]:
+        """Serialise a manual battery write with evaluations (Issue #1295).
 
-        set_commanded_mode runs only after the write lands, so without this
+        Cancels an automated recipe in flight, then takes the lock evaluations
+        hold, so the two never interleave and the operator's write is the last
+        one on the hardware. Also marks the write in flight (Issue #1160):
+        set_commanded_mode runs only after the write lands, so without the flag
         the grid-charging listener reverts the write's own switch-on against
-        the old commanded mode. Same flag the automated transitions set.
+        the old commanded mode.
         """
-        self._in_mode_transition = True
-        try:
-            yield
-        finally:
-            self._in_mode_transition = False
+        task = self._transition_task
+        if task is not None and not task.done():
+            # Issue #1295: do not queue behind a recipe that would then finish
+            # on top of the operator's write. Cancel it, then write.
+            self._superseded_by_manual = True
+            task.cancel()
+        async with self._evaluate_lock:
+            self._superseded_by_manual = False
+            self._in_mode_transition = True
+            try:
+                yield
+            finally:
+                self._in_mode_transition = False
 
     def stop(self) -> None:
         """Refuse all further work on this instance (Issue #1149).
