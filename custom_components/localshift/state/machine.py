@@ -51,6 +51,7 @@ from ..const import (
     BatteryMode,
 )
 from ..coordinator.data import CoordinatorData, PhysicalResponseWatch
+from ..integration.client import call_service_bounded
 from ..utils.export_availability import export_available_at
 from .mode_configs import (
     MODE_CONFIG_BUILDERS,
@@ -3106,11 +3107,8 @@ class StateMachine:
         if self._stopped:  # Issue #1149: unloaded since this was queued
             return
         try:
-            await hass.services.async_call(
-                "switch",
-                "turn_off",
-                {"entity_id": entity_id},
-                blocking=True,
+            await call_service_bounded(
+                hass, "switch", "turn_off", {"entity_id": entity_id}
             )
         except Exception as exc:  # noqa: BLE001
             _LOGGER.error(

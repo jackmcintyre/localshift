@@ -20,6 +20,27 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+async def call_service_bounded(
+    hass: HomeAssistant, domain: str, service: str, data: dict[str, object]
+) -> None:
+    """Blocking HA service call bounded by SERVICE_CALL_TIMEOUT_SECONDS (#1369).
+
+    A blocking ``async_call`` has no timeout of its own. On expiry this raises
+    ``TimeoutError``, which every caller already counts as a failed write. A
+    cancellation from outside (stop(), or a manual write superseding the
+    recipe, #1368) is not turned into a timeout: ``asyncio.timeout`` only
+    converts its own expiry.
+    """
+    try:
+        async with asyncio.timeout(SERVICE_CALL_TIMEOUT_SECONDS):
+            await hass.services.async_call(domain, service, data, blocking=True)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            f"{domain}.{service} did not return within "
+            f"{SERVICE_CALL_TIMEOUT_SECONDS:g}s"
+        ) from exc
+
+
 class PowerwallServiceClient:
     """Encapsulates HA service calls for Powerwall control."""
 
@@ -30,25 +51,8 @@ class PowerwallServiceClient:
     async def _call_service(
         self, domain: str, service: str, data: dict[str, object]
     ) -> None:
-        """Call an HA service, bounded by SERVICE_CALL_TIMEOUT_SECONDS (#1369).
-
-        A blocking ``async_call`` has no timeout of its own, so a hung
-        Teslemetry/Tesla call would hold the evaluation lock for ever. On
-        expiry this raises ``TimeoutError``, which every caller already
-        counts as a failed write. A cancellation from outside (stop(), or a
-        manual write superseding the recipe, #1368) is not turned into a
-        timeout: ``asyncio.timeout`` only converts its own expiry.
-        """
-        try:
-            async with asyncio.timeout(SERVICE_CALL_TIMEOUT_SECONDS):
-                await self.hass.services.async_call(
-                    domain, service, data, blocking=True
-                )
-        except TimeoutError as exc:
-            raise TimeoutError(
-                f"{domain}.{service} did not return within "
-                f"{SERVICE_CALL_TIMEOUT_SECONDS:g}s"
-            ) from exc
+        """Call an HA service, bounded by SERVICE_CALL_TIMEOUT_SECONDS (#1369)."""
+        await call_service_bounded(self.hass, domain, service, data)
 
     async def set_export_mode(self, mode: str) -> bool:
         """Set the Teslemetry allow_export mode (pv_only or battery_ok).

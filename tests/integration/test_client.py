@@ -33,7 +33,7 @@ def _hung_client() -> tuple[PowerwallServiceClient, MagicMock]:
 
 
 def test_timeout_is_a_sane_single_constant() -> None:
-    assert 10 < SERVICE_CALL_TIMEOUT_SECONDS <= 60
+    assert 30 < SERVICE_CALL_TIMEOUT_SECONDS <= 120
 
 
 @pytest.mark.parametrize(
@@ -80,15 +80,19 @@ async def test_an_outer_cancel_is_not_turned_into_a_timeout(monkeypatch) -> None
         await task
 
 
-async def test_manual_write_queued_behind_a_hung_call_completes_within_the_bound() -> (
+async def test_manual_write_queued_behind_a_hung_call_finishes_and_releases_the_lock() -> (
     None
 ):
-    """The #1368 review probe: a second manual write behind a hung write."""
+    """The #1368 review probe: a second manual write behind a hung write.
+
+    Every reserve write hangs here, so the second manual write fails too. What
+    changes with the bound is that both calls finish and the lock is released.
+    """
     coordinator, machine, powerwall, select, _switch, _n = _rig(
         BatteryMode.GRID_CHARGING
     )
-    client, _hass = _hung_client()
-    powerwall.set_backup_reserve = client.set_backup_reserve  # the hung call
+    client, hass = _hung_client()
+    powerwall.set_backup_reserve = client.set_backup_reserve  # every write hangs
     coordinator.set_switch_state("automation_enabled", False)
 
     first = asyncio.create_task(select.async_select_option("grid_charging"))
@@ -98,8 +102,8 @@ async def test_manual_write_queued_behind_a_hung_call_completes_within_the_bound
 
     await asyncio.wait_for(asyncio.gather(first, second), timeout=3)
 
-    assert powerwall.hw["operation_mode"] == "self_consumption"
+    assert hass.services.async_call.await_count >= 2  # both writes were attempted
+    assert powerwall.hw["backup_reserve"] == 10  # and both were reported as failed
     assert not machine.in_mode_transition
-    # The lock was released: a further evaluation can take it.
     await asyncio.wait_for(machine._evaluate_lock.acquire(), timeout=1)
     machine._evaluate_lock.release()

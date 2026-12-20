@@ -2093,6 +2093,29 @@ class TestGridChargingListenerCooldown:
         assert scheduled == []
 
     @pytest.mark.asyncio
+    async def test_hung_listener_write_times_out_and_is_not_retried(
+        self, state_machine, mock_hass, mock_battery_controller, monkeypatch
+    ):
+        """The listener's write is bounded too (#1369)."""
+        from custom_components.localshift.integration import client as client_module
+
+        monkeypatch.setattr(client_module, "SERVICE_CALL_TIMEOUT_SECONDS", 0.01)
+        captured, scheduled, _ = self._arm(
+            state_machine, mock_hass, mock_battery_controller, monkeypatch
+        )
+
+        async def _hang(*_a, **_k):
+            await asyncio.Event().wait()
+
+        mock_hass.services.async_call = AsyncMock(side_effect=_hang)
+
+        captured["callback"](self._make_event("on"))
+        await asyncio.wait_for(asyncio.sleep(0.1), 1)
+
+        assert mock_hass.services.async_call.await_count == 1
+        assert scheduled == []
+
+    @pytest.mark.asyncio
     async def test_recheck_writes_nothing_once_the_switch_is_off(
         self, state_machine, mock_hass, mock_battery_controller, monkeypatch
     ):
