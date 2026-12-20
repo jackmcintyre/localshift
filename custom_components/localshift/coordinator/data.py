@@ -208,6 +208,9 @@ class CoordinatorData:
 
     # Deferrable-load bookings the planner counts as extra load (issue #1238).
     load_bookings: list[dict[str, Any]] = field(default_factory=list)
+    # The booked load as handed to the planner, for replay captures (#1257).
+    # In memory only: published as an unrecorded attribute, never recorded.
+    booked_load_capture: dict[str, Any] | None = None
 
     # Cost accumators
     grid_import_cost: float = 0.0

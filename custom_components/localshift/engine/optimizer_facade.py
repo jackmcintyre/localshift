@@ -19,7 +19,11 @@ from ..const import BatteryMode as _BatteryMode
 from ..coordinator.data import CoordinatorData
 from ..forecast.solar import get_solar_for_slot_by_interval
 from ..utils.entity_configs import stale_battery_inputs
-from .booked_load import active_loads, with_booked_load
+from .booked_load import (
+    active_loads,
+    booked_load_capture,
+    with_booked_load,
+)
 from .core import DPPlanner
 from .optimizer_runner import (
     OptimizerSafetyGate,
@@ -322,6 +326,9 @@ class OptimizerFacade:
         """Run DP optimizer inline so active_mode has no cycle lag."""
         if self._first_run_at is None:
             self._first_run_at = now_dt or dt_util.now()
+        # A cycle that returns early must not leave the last cycle's booked load
+        # looking like what the planner was handed (#1257).
+        data.booked_load_capture = None
         try:
             ha_timezone = config_options.get("ha_timezone") or (
                 str(dt_util.DEFAULT_TIME_ZONE)
@@ -385,6 +392,12 @@ class OptimizerFacade:
                 return
 
             cycle_id = uuid.uuid4().hex[:12]
+            booked_slots = with_booked_load(
+                slots, active_loads(getattr(data, "load_bookings", None))
+            )
+            data.booked_load_capture = booked_load_capture(
+                getattr(data, "load_bookings", None)
+            )
             # Read before _assign_active_mode below replaces the commanded mode.
             current_action = _current_action(data, config_options)
             inputs = OptimizerInputs(
@@ -392,9 +405,7 @@ class OptimizerFacade:
                 initial_soc_pct=initial_soc,
                 # Booked loads (#1238) are known extra consumption; with none,
                 # these are the very slots the builder made.
-                slots=with_booked_load(
-                    slots, active_loads(getattr(data, "load_bookings", None))
-                ),
+                slots=booked_slots,
                 config=optimizer_config,
                 current_action=current_action,
                 all_solcast=slot_metadata.all_solcast,

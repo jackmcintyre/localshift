@@ -458,7 +458,9 @@ class TestBookingsSensor:
         }
 
     async def test_no_store_yet(self):
-        sensor = BookingsSensor(MagicMock(bookings=None), MagicMock())
+        coordinator = MagicMock(bookings=None)
+        coordinator.data.booked_load_capture = None
+        sensor = BookingsSensor(coordinator, MagicMock())
         sensor._update_from_coordinator()
         assert sensor.native_value == 0
-        assert sensor.extra_state_attributes == {"bookings": []}
+        assert sensor.extra_state_attributes == {"bookings": [], "booked_load": None}
