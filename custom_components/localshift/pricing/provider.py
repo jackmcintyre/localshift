@@ -149,7 +149,7 @@ class _ProviderMixin:
 
 
 class AmberProvider(_ProviderMixin):
-    """Amber pricing provider (original 100H integration)."""
+    """Amber pricing provider (the original Amber integration)."""
 
     @property
     def name(self) -> str:

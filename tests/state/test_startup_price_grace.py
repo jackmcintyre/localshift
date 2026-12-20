@@ -15,8 +15,8 @@ from custom_components.localshift.coordinator import CoordinatorData
 from custom_components.localshift.pricing.provider import AmberExpressProvider
 from custom_components.localshift.state.reader import StateReader
 
-GENERAL = "sensor.amber_express_100h_general_price"
-FEED_IN = "sensor.amber_express_100h_feed_in_price"
+GENERAL = "sensor.amber_express_example_general_price"
+FEED_IN = "sensor.amber_express_example_feed_in_price"
 SLOT = {
     "start_time": "2026-10-17T17:00:00+00:00",
     "end_time": "2026-10-17T17:30:00+00:00",

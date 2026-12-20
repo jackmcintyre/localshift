@@ -396,13 +396,13 @@ SOC_HISTORY_2026_10_12 = (
 
 # StateReader._read_bool: anything but "on" (so "unavailable" too) is False.
 SPIKE_HISTORY_2026_10_12 = {
-    "binary_sensor.amber_express_100h_price_spike": (
+    "binary_sensor.amber_express_example_price_spike": (
         ("15:25:18", "on"),
         ("16:00:20", "off"),
         ("16:05:20", "on"),
         ("16:10:22", "off"),
     ),
-    "binary_sensor.100h_price_spike": (
+    "binary_sensor.amber_example_price_spike": (
         ("15:26:16", "on"),
         ("15:35:30", "off"),
         ("15:36:30", "on"),
@@ -456,7 +456,7 @@ async def _replay_recorded(machine, powerwall, data, spike_entity):
         # Flag on at every sample but 16:00 and 16:10, when it had just gone
         # off: those two samples wait, as they would at ordinary prices.
         (
-            "binary_sensor.amber_express_100h_price_spike",
+            "binary_sensor.amber_express_example_price_spike",
             [
                 ("15:45", 82.0191047012549),
                 ("15:55", 79.0222888181307),
@@ -467,7 +467,7 @@ async def _replay_recorded(machine, powerwall, data, spike_entity):
         # steps land a minute late. It was still on at 16:10:33 (off at :34),
         # which gives a fourth step the other sensor does not.
         (
-            "binary_sensor.100h_price_spike",
+            "binary_sensor.amber_example_price_spike",
             [
                 ("15:46", 82.0191047012549),
                 ("15:55", 79.0222888181307),

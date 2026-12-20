@@ -225,7 +225,7 @@ async def discover_pricing_entities(
     for config_key, suffix in suffixes.items():
         # Build the expected entity ID pattern
         if pricing_source == PRICING_SOURCE_AMBER:
-            # Standard Amber: sensor.100h_* or sensor.* (we match by suffix)
+            # Standard Amber: any sensor.* (we match by suffix)
             patterns = [
                 f"sensor.*{suffix}",
                 f"binary_sensor.*{suffix}" if "_price_spike" in suffix else None,
@@ -233,7 +233,7 @@ async def discover_pricing_entities(
             # Filter out None patterns
             patterns = [p for p in patterns if p is not None]
         else:
-            # Amber Express: sensor.amber_express_100h_* or sensor.*amber_express_*
+            # Amber Express: sensor.*amber_express_*
             patterns = [
                 f"sensor.{prefix}.*{suffix}",
                 f"binary_sensor.{prefix}.*{suffix}"

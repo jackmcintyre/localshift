@@ -116,7 +116,7 @@ Structured test cases for the LocalShift automation package. Each scenario defin
 
 ### S3.1 — Spike detected during allowed hours
 - **Start**: Self consumption, battery 60%, time 14:00
-- **Event**: `binary_sensor.100h_price_spike` turns ON
+- **Event**: `binary_sensor.amber_example_price_spike` turns ON
 - **Expected**: A1 fires, transitions to force discharge
 - **Verify**: Mode = autonomous, reserve = 10%, notification received with feed-in price
 

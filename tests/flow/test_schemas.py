@@ -11,7 +11,10 @@ from custom_components.localshift.flow.schemas import (
 )
 from custom_components.localshift.const import (
     CONF_PRICING_FEED_IN_FORECAST,
+    CONF_PRICING_FEED_IN_PRICE,
     CONF_PRICING_GENERAL_FORECAST,
+    CONF_PRICING_GENERAL_PRICE,
+    CONF_PRICING_PRICE_SPIKE,
     PRICING_SOURCE_AMBER,
     PRICING_SOURCE_AMBER_EXPRESS,
 )
@@ -87,49 +90,81 @@ class TestBuildPricingSchema:
     def test_amber_preserves_existing_forecast_defaults(self):
         """Issue #955: stored forecast mappings must survive as form defaults."""
         defaults = {
-            CONF_PRICING_GENERAL_FORECAST: "sensor.100h_general_forecast",
-            CONF_PRICING_FEED_IN_FORECAST: "sensor.100h_feed_in_forecast",
+            CONF_PRICING_GENERAL_PRICE: "sensor.example_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.example_feed_in_price",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.example_price_spike",
+            CONF_PRICING_GENERAL_FORECAST: "sensor.example_general_forecast",
+            CONF_PRICING_FEED_IN_FORECAST: "sensor.example_feed_in_forecast",
         }
-        schema = build_pricing_schema(defaults=defaults, pricing_source=PRICING_SOURCE_AMBER)
-
-        extracted = schema_defaults(schema)
-        assert extracted[CONF_PRICING_GENERAL_FORECAST] == "sensor.100h_general_forecast"
-        assert extracted[CONF_PRICING_FEED_IN_FORECAST] == "sensor.100h_feed_in_forecast"
-
-        assert_prefilled_form_validates(schema)
-
-    def test_amber_forecast_defaults_fall_back_to_prefix_when_missing(self):
-        """Issue #955: absent forecast keys derive a usable default entity id."""
         schema = build_pricing_schema(
-            defaults={"pricing_general_price": "sensor.100h_general_price"},
-            pricing_source=PRICING_SOURCE_AMBER,
+            defaults=defaults, pricing_source=PRICING_SOURCE_AMBER
         )
 
         extracted = schema_defaults(schema)
-        assert extracted[CONF_PRICING_GENERAL_FORECAST] == "sensor.100h_general_forecast"
-        assert extracted[CONF_PRICING_FEED_IN_FORECAST] == "sensor.100h_feed_in_forecast"
+        assert (
+            extracted[CONF_PRICING_GENERAL_FORECAST]
+            == "sensor.example_general_forecast"
+        )
+        assert (
+            extracted[CONF_PRICING_FEED_IN_FORECAST]
+            == "sensor.example_feed_in_forecast"
+        )
 
         assert_prefilled_form_validates(schema)
 
-    def test_amber_forecast_defaults_fall_back_when_empty_string(self):
-        """Issue #955: an empty-string forecast value (Express legacy) falls back."""
-        defaults = {
-            CONF_PRICING_GENERAL_FORECAST: "",
-            CONF_PRICING_FEED_IN_FORECAST: "",
+    def test_fresh_flow_prefills_nothing_site_specific(self):
+        """Issue #1233: with nothing discovered or stored, every field is empty."""
+        for source in (PRICING_SOURCE_AMBER, PRICING_SOURCE_AMBER_EXPRESS):
+            schema = build_pricing_schema(pricing_source=source)
+            extracted = schema_defaults(schema)
+            assert extracted, source
+            assert all(value == "" for value in extracted.values()), extracted
+
+    def test_stored_ids_are_the_form_defaults_not_a_derived_prefix(self):
+        """Issue #1233: an options flow pre-fills the entry's own entity ids."""
+        stored = {
+            CONF_PRICING_GENERAL_PRICE: "sensor.my_tariff_buy",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.my_tariff_sell",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.my_tariff_spike",
+            CONF_PRICING_GENERAL_FORECAST: "sensor.my_tariff_buy_forecast",
+            CONF_PRICING_FEED_IN_FORECAST: "sensor.my_tariff_sell_forecast",
         }
-        schema = build_pricing_schema(defaults=defaults, pricing_source=PRICING_SOURCE_AMBER)
+        for source in (PRICING_SOURCE_AMBER, PRICING_SOURCE_AMBER_EXPRESS):
+            extracted = schema_defaults(
+                build_pricing_schema(defaults=stored, pricing_source=source)
+            )
+            for key in (
+                CONF_PRICING_GENERAL_PRICE,
+                CONF_PRICING_FEED_IN_PRICE,
+                CONF_PRICING_PRICE_SPIKE,
+            ):
+                assert extracted[key] == stored[key], (source, key)
 
-        extracted = schema_defaults(schema)
-        assert extracted[CONF_PRICING_GENERAL_FORECAST] == "sensor.100h_general_forecast"
-        assert extracted[CONF_PRICING_FEED_IN_FORECAST] == "sensor.100h_feed_in_forecast"
-
-        assert_prefilled_form_validates(schema)
+    def test_amber_forecast_defaults_stay_empty_when_nothing_is_stored(self):
+        """Issue #1233: absent or empty forecast keys are no longer derived."""
+        for defaults in (
+            {CONF_PRICING_GENERAL_PRICE: "sensor.example_general_price"},
+            {
+                CONF_PRICING_GENERAL_FORECAST: "",
+                CONF_PRICING_FEED_IN_FORECAST: "",
+            },
+        ):
+            extracted = schema_defaults(
+                build_pricing_schema(
+                    defaults=defaults, pricing_source=PRICING_SOURCE_AMBER
+                )
+            )
+            assert extracted[CONF_PRICING_GENERAL_FORECAST] == ""
+            assert extracted[CONF_PRICING_FEED_IN_FORECAST] == ""
 
     def test_amber_express_forecast_fields_still_absent(self):
         """Regression: Express must keep the forecast fields off the form."""
         defaults = {
-            CONF_PRICING_GENERAL_FORECAST: "sensor.100h_general_forecast",
-            CONF_PRICING_FEED_IN_FORECAST: "sensor.100h_feed_in_forecast",
+            CONF_PRICING_GENERAL_PRICE: "sensor.example_general_price",
+            CONF_PRICING_FEED_IN_PRICE: "sensor.example_feed_in_price",
+            CONF_PRICING_PRICE_SPIKE: "binary_sensor.example_price_spike",
+            CONF_PRICING_GENERAL_FORECAST: "sensor.example_general_forecast",
+            CONF_PRICING_FEED_IN_FORECAST: "sensor.example_feed_in_forecast",
         }
         schema = build_pricing_schema(
             defaults=defaults, pricing_source=PRICING_SOURCE_AMBER_EXPRESS
@@ -144,8 +179,8 @@ class TestBuildPricingSchema:
     def test_user_input_overrides_defaults(self):
         """user_input should take precedence over the supplied defaults."""
         defaults = {
-            CONF_PRICING_GENERAL_FORECAST: "sensor.100h_general_forecast",
-            CONF_PRICING_FEED_IN_FORECAST: "sensor.100h_feed_in_forecast",
+            CONF_PRICING_GENERAL_FORECAST: "sensor.example_general_forecast",
+            CONF_PRICING_FEED_IN_FORECAST: "sensor.example_feed_in_forecast",
         }
         user_input = {
             CONF_PRICING_GENERAL_FORECAST: "sensor.custom_general_forecast",
@@ -158,8 +193,12 @@ class TestBuildPricingSchema:
         )
 
         extracted = schema_defaults(schema)
-        assert extracted[CONF_PRICING_GENERAL_FORECAST] == "sensor.custom_general_forecast"
-        assert extracted[CONF_PRICING_FEED_IN_FORECAST] == "sensor.custom_feed_in_forecast"
+        assert (
+            extracted[CONF_PRICING_GENERAL_FORECAST] == "sensor.custom_general_forecast"
+        )
+        assert (
+            extracted[CONF_PRICING_FEED_IN_FORECAST] == "sensor.custom_feed_in_forecast"
+        )
 
 
 class TestBuildSolcastSchema:

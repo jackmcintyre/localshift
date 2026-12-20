@@ -100,7 +100,7 @@ class TestExpressDurationIntegration:
         hass.states.get.return_value = state
 
         forecast_slots = provider.read_forecasts(
-            hass, "sensor.amber_express_100h_general_price"
+            hass, "sensor.amber_express_example_general_price"
         )
 
         # Feed ForecastSlot objects to compute_hybrid_slot_schedule
@@ -140,7 +140,7 @@ class TestExpressDurationIntegration:
         state.attributes = {"forecasts": _build_realistic_express_forecast()}
         hass.states.get.return_value = state
 
-        slots = provider.read_forecasts(hass, "sensor.amber_express_100h_general_price")
+        slots = provider.read_forecasts(hass, "sensor.amber_express_example_general_price")
 
         five_min_count = sum(1 for s in slots if s.duration == 5)
         thirty_min_count = sum(1 for s in slots if s.duration == 30)
