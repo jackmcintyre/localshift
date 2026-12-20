@@ -10,6 +10,7 @@ Provides user-facing toggle switches for:
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
@@ -203,7 +204,7 @@ class LocalShiftSwitch(SwitchEntity):
         # Persist state to config entry options
         option_key = f"{SWITCH_STATE_PREFIX}{self._key}"
         previous_options = self._entry.options
-        set_by_action = {option_key: False}
+        set_by_action: dict[str, Any] = {option_key: False}
         if self._key == SWITCH_AUTOMATION_ENABLED:
             # Issue #1216: the write below puts the hardware in self
             # consumption, so an older saved pick must not outlive it.
