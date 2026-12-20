@@ -1980,3 +1980,18 @@ def test_the_suite_blocks_live_ha_access_by_default():
     with pytest.raises(AssertionError, match="live HA"):
         urllib.request.urlopen("http://ha.invalid:8123/api/")
     assert dc.fetch_config_entry_modified() is None
+
+
+@pytest.mark.parametrize("key", sorted(dc.NON_PLANNER_OPTION_KEYS))
+def test_dw_drop_is_not_excused_by_an_option_the_planner_does_not_read(key):
+    before, after = _dw_pair(100.0, 40.0)
+    before[dc.SUMMARY]["attributes"]["config_options"][key] = "a"
+    after[dc.SUMMARY]["attributes"]["config_options"][key] = "b"
+    checks = _run(
+        before=before,
+        after=after,
+        baseline_at=_local(*BASELINE),
+        config_modified_at=_local(*EDIT_BETWEEN),
+    )
+    check = next(c for c in checks if c.name == "projected DW entry")
+    assert not check.ok and "drop beyond" in check.detail

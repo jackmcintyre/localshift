@@ -540,13 +540,21 @@ def check_plan(
             detail += f" (below target {target} - {DW_ENTRY_TOLERANCE_PCT})"
         checks.append(Check("projected DW entry", not below, detail))
     else:
-        options_changed = _attrs(before, SUMMARY).get("config_options") != _attrs(
-            after, SUMMARY
-        ).get("config_options")
+        options_changed = _planner_options(before) != _planner_options(after)
         checks.append(
             _same_window_dw_entry(dw_before, dw_after, edit_evidence, options_changed)
         )
     return checks
+
+
+# config_options keys that cannot explain a DW entry move: comparison_mode only
+# gates the shadow comparison, and ha_timezone is not an operator edit.
+NON_PLANNER_OPTION_KEYS = frozenset({"comparison_mode", "ha_timezone"})
+
+
+def _planner_options(ents) -> dict:
+    options = _attrs(ents, SUMMARY).get("config_options") or {}
+    return {k: v for k, v in options.items() if k not in NON_PLANNER_OPTION_KEYS}
 
 
 def _same_window_dw_entry(
