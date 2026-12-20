@@ -487,3 +487,34 @@ async def test_failed_first_off_does_not_undo_a_later_off() -> None:
     assert _options(coordinator)["switch_state_automation_enabled"] is False
     notifications.send_automation_disabled_notification.assert_awaited_once()
     assert notifications.send_transition_failed_notification.await_count == 0
+
+
+async def test_a_pick_landing_during_a_failing_off_is_not_undone() -> None:
+    (
+        coordinator,
+        _m,
+        powerwall,
+        select,
+        switch,
+        notifications,
+    ) = await _automated_grid_charge()
+    coordinator.entry.options = {
+        **coordinator.entry.options,
+        "switch_state_automation_enabled": True,
+    }
+    gate = asyncio.Event()
+    powerwall.fail_writes = True
+    powerwall.gate = gate
+    off = asyncio.create_task(switch.async_turn_off())
+    await _pending(off)
+
+    # The operator picks self consumption; it lands (its writes succeed).
+    powerwall.fail_writes = False
+    await select.async_select_option("self_consumption")
+    gate.set()
+    await off
+
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
+    assert coordinator.data.manual_override is True
+    assert _options(coordinator)["manual_battery_mode"] == "self_consumption"
+    assert _options(coordinator)["switch_state_automation_enabled"] is False

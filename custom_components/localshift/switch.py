@@ -198,6 +198,9 @@ class LocalShiftSwitch(SwitchEntity):
         """Turn the switch off."""
         self._action_generation += 1
         generation = self._action_generation
+        # A manual pick stamps the override anew, so a changed stamp means one
+        # landed while this write was in flight (#1294).
+        override_stamp = self.coordinator.data.manual_override_set_at
         self.coordinator.set_switch_state(self._key, False)
         self.async_write_ha_state()
 
@@ -223,7 +226,10 @@ class LocalShiftSwitch(SwitchEntity):
                 # told it failed instead of that it was done. A later on/off
                 # owns the outcome, and only the keys this action set go back,
                 # and only while they still hold its values.
-                still_ours = generation == self._action_generation and all(
+                still_ours = (
+                    generation == self._action_generation
+                    and self.coordinator.data.manual_override_set_at == override_stamp
+                ) and all(
                     self._entry.options.get(key) == value
                     for key, value in set_by_action.items()
                 )
