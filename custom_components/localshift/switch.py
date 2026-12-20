@@ -196,6 +196,7 @@ class LocalShiftSwitch(SwitchEntity):
 
         # Persist state to config entry options
         option_key = f"{SWITCH_STATE_PREFIX}{self._key}"
+        previous_options = self._entry.options
         new_options = {**self._entry.options, option_key: False}
         if self._key == SWITCH_AUTOMATION_ENABLED:
             # Issue #1216: the write below puts the hardware in self
@@ -207,7 +208,24 @@ class LocalShiftSwitch(SwitchEntity):
             _LOGGER.info(
                 "LocalShift automation disabled, returning to self consumption"
             )
-            await self.coordinator.async_set_self_consumption()
+            if not await self.coordinator.async_set_self_consumption():
+                # Issue #1294: the battery was not returned to self consumption,
+                # so automation stays in control rather than going quiet with the
+                # battery still in its last automated mode, and the operator is
+                # told it failed instead of that it was done.
+                _LOGGER.error(
+                    "Self consumption write failed; keeping LocalShift automation on"
+                )
+                self.coordinator.set_switch_state(self._key, True)
+                self.hass.config_entries.async_update_entry(
+                    self._entry, options=dict(previous_options)
+                )
+                if self.coordinator._notification_service is not None:
+                    await self.coordinator._notification_service.send_transition_failed_notification(
+                        BatteryMode.SELF_CONSUMPTION, self.coordinator.data
+                    )
+                self.async_write_ha_state()
+                return
             # Send notification about automation being disabled
             if self.coordinator._notification_service is not None:
                 await self.coordinator._notification_service.send_automation_disabled_notification(

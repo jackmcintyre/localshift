@@ -157,11 +157,11 @@ class TestSelectDrivesAutomationSwitch:
         assert switch.is_on is True
         assert written[-1] is True
 
-    async def test_failed_manual_mode_still_shows_automation_off(
+    async def test_failed_manual_mode_hands_control_back_to_automation(
         self, hass, entry, coordinator
     ):
-        """If the battery refuses the manual mode the select reverts, but
-        automation has already been disabled — the switch must say so."""
+        """If the battery refuses the manual mode, the pick must not leave
+        automation off (#1294): the switch reads on again, as does the bridge."""
         coordinator.async_set_battery_mode = AsyncMock(return_value=False)
         switch, written = await _add_switch(coordinator, entry, hass)
         select = await _add_battery_mode_select(coordinator, entry, hass)
@@ -169,9 +169,9 @@ class TestSelectDrivesAutomationSwitch:
         await select.async_select_option("grid_charging")
         await hass.config_entries.async_flush(entry)
 
-        assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
-        assert switch.is_on is False
-        assert written and written[-1] is False
+        assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is True
+        assert switch.is_on is True
+        assert written and written[-1] is True
 
 
 class TestSwitchReadsCoordinatorState:

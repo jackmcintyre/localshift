@@ -8,6 +8,8 @@ Provides select entities for:
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
@@ -175,8 +177,6 @@ class BatteryModeSelect(SelectEntity):
             )
             return
 
-        old_mode = self.current_option
-
         if option == "automatic":
             self.coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, True)
             new_options = {
@@ -206,6 +206,9 @@ class BatteryModeSelect(SelectEntity):
             return
 
         # Manual mode
+        # What a failed write must be able to put back (#1294).
+        was_automated = self.coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED)
+        previous_options = self._entry.options
         self.coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, False)
         new_options = {
             **self._entry.options,
@@ -225,12 +228,7 @@ class BatteryModeSelect(SelectEntity):
         # machine keeps its previous pick (set_commanded_mode runs on success).
         success = await self.coordinator.async_set_battery_mode(target_mode)
         if not success:
-            _LOGGER.warning(
-                "Failed to apply battery mode %s, reverting select to %s",
-                option,
-                old_mode,
-            )
-            self.async_write_ha_state()
+            await self._undo_failed_pick(target_mode, was_automated, previous_options)
             return
 
         self._manual_mode = option
@@ -240,6 +238,53 @@ class BatteryModeSelect(SelectEntity):
                 self.coordinator._notification_service.send_manual_action_notification(
                     f"Manual {target_mode.display_name}", self.coordinator.data
                 )
+            )
+        self.async_write_ha_state()
+
+    async def _undo_failed_pick(
+        self,
+        target_mode: BatteryMode,
+        was_automated: bool,
+        previous_options: Mapping[str, Any],
+    ) -> None:
+        """Put back what a refused or unverified manual pick changed (#1294).
+
+        The pick switches automation off and sets the override before the write
+        (the write must not race a recompute), so a failure would otherwise leave
+        the battery in its last automated mode, automation off, the select
+        showing the pick, and nobody told. When automation was running it is
+        handed back: the next evaluation re-asserts the planner's mode, which is
+        the only thing that corrects a battery left mid-charge or mid-export.
+        When it was already off nothing was running, so only the saved pick is
+        restored. Either way the operator is told, through the same failed-
+        transition notice an automated write uses.
+        """
+        _LOGGER.error(
+            "Manual battery mode %s failed to apply; %s",
+            target_mode.value,
+            "returning control to automation"
+            if was_automated
+            else "automation stays off, the previous pick is kept",
+        )
+        restored = {
+            **self._entry.options,
+            "switch_state_automation_enabled": previous_options.get(
+                "switch_state_automation_enabled", was_automated
+            ),
+        }
+        if "manual_battery_mode" in previous_options:
+            restored["manual_battery_mode"] = previous_options["manual_battery_mode"]
+        else:
+            restored.pop("manual_battery_mode", None)
+        if was_automated:
+            # Same order as the "automatic" pick: switch and override first, then
+            # the options write that starts the recompute.
+            self.coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, True)
+            self.coordinator.set_manual_override(False, reason="manual_pick_failed")
+        self.hass.config_entries.async_update_entry(self._entry, options=restored)
+        if self.coordinator._notification_service is not None:
+            await self.coordinator._notification_service.send_transition_failed_notification(
+                target_mode, self.coordinator.data
             )
         self.async_write_ha_state()
 
