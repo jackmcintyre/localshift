@@ -11,8 +11,19 @@
 # Dashboard primarily uses entities from the localshift custom component.
 # Also references entities from two other integrations — ADJUST THESE TO
 # MATCH YOUR SETUP (search & replace):
-#   - my_home_*             entities from the Tesla Powerwall integration (Teslemetry)
-#   - amber_express_100h_*  entities from the Amber Express integration
+#   - my_home_*             entities from the Tesla Powerwall integration (Teslemetry).
+#                           "my_home" is Teslemetry's default site name.
+#   - amber_express_<site>_* entities from the Amber Express integration, where
+#                           <site> is your Amber site slug. This file uses the
+#                           example slug "100h" (amber_express_100h_general_price,
+#                           _feed_in_price, _price_spike): replace "100h" with
+#                           your own slug. The same ids are configured in
+#                           LocalShift under Settings -> Devices & Services ->
+#                           LocalShift -> Configure -> Pricing.
+#
+# This file is loaded by Home Assistant as shipped (YAML-mode dashboard), so it
+# carries real ids rather than a placeholder that would render as "unknown"
+# until edited. The Amber ids occur in 6 places (2 tiles, 4 template lines).
 #
 # No HACS cards required. Everything here is a native Home Assistant card
 # except one: custom:localshift-plan-timeline. Core HA can only plot the past

@@ -328,6 +328,53 @@ def test_amber_express_auto_corrects_non_express_entity_id():
     assert slots[0].duration == 30
 
 
+def _express_hass(existing):
+    from unittest.mock import MagicMock
+
+    hass = MagicMock()
+    state = MagicMock()
+    state.attributes = {
+        "forecasts": [
+            {
+                "start_time": "2026-03-16T12:00:01+11:00",
+                "end_time": "2026-03-16T12:30:00+11:00",
+                "per_kwh": 0.25,
+                "demand_window": False,
+            }
+        ]
+    }
+    hass.states.get.side_effect = lambda e: state if e in existing else None
+    return hass
+
+
+def test_amber_express_corrects_any_site_slug_from_the_stored_id():
+    """The site slug comes from the stored id, not a literal (#1362)."""
+    from custom_components.localshift.pricing.provider import AmberExpressProvider
+
+    hass = _express_hass({"sensor.amber_express_home_general_price_detailed"})
+    slots = AmberExpressProvider().read_forecasts(hass, "sensor.home_general_price")
+    assert len(slots) == 1 and slots[0].per_kwh == 0.25
+
+
+def test_amber_express_leaves_an_id_alone_when_the_prefixed_entity_is_absent():
+    from custom_components.localshift.pricing.provider import AmberExpressProvider
+
+    hass = _express_hass({"sensor.home_general_price_detailed"})
+    slots = AmberExpressProvider().read_forecasts(hass, "sensor.home_general_price")
+    assert len(slots) == 1  # read from the stored id as given
+
+
+def test_amber_express_never_rewrites_an_already_prefixed_id():
+    from custom_components.localshift.pricing.provider import AmberExpressProvider
+
+    hass = _express_hass({"sensor.amber_express_home_general_price_detailed"})
+    AmberExpressProvider().read_forecasts(
+        hass, "sensor.amber_express_home_general_price"
+    )
+    looked_up = [c.args[0] for c in hass.states.get.call_args_list]
+    assert not any("amber_express_amber_express" in e for e in looked_up)
+
+
 def test_amber_express_is_spike_false():
     """Test AmberExpressProvider.is_spike False unless spike_status is "spike"."""
     from custom_components.localshift.pricing.provider import AmberExpressProvider

@@ -176,6 +176,29 @@ class AmberProvider(_ProviderMixin):
         return slots
 
 
+_EXPRESS_PREFIX = "amber_express_"
+
+
+def _express_entity_id(hass: HomeAssistant, entity_id: str) -> str:
+    """The Amber Express spelling of a stored price entity id, if one exists.
+
+    Amber Express names its entities ``<domain>.amber_express_<site>_<name>``
+    where the older Amber integration used ``<domain>.<site>_<name>``. An id
+    stored in the old spelling is mapped across by inserting the prefix, taking
+    the site slug from the stored id itself. The prefixed id is used only when
+    its state (or its ``_price_detailed`` state) exists, so a correct id, or one
+    that is neither spelling, is never rewritten.
+    """
+    domain, _, object_id = entity_id.partition(".")
+    if not object_id or object_id.startswith(_EXPRESS_PREFIX):
+        return entity_id
+    candidate = f"{domain}.{_EXPRESS_PREFIX}{object_id}"
+    for probe in (candidate, candidate.replace("_price", "_price_detailed")):
+        if hass.states.get(probe) is not None:
+            return candidate
+    return entity_id
+
+
 class AmberExpressProvider(_ProviderMixin):
     """Amber Express pricing provider."""
 
@@ -188,15 +211,11 @@ class AmberExpressProvider(_ProviderMixin):
     ) -> list[ForecastSlot]:
         """Read forecasts from _price_detailed entity with fallback.
 
-        Auto-corrects non-Express entity IDs by adding the amber_express_ prefix.
-        This handles the case where _get_entity_id falls back to non-Express defaults.
+        Auto-corrects an entity ID stored in the older Amber spelling by adding the
+        amber_express_ prefix, when the prefixed entity exists.
         """
-        # Auto-correct entity ID if missing Express prefix
-        # e.g., sensor.100h_general_price → sensor.amber_express_100h_general_price
-        if price_entity_id.startswith("sensor.100h_"):
-            corrected = price_entity_id.replace(
-                "sensor.100h_", "sensor.amber_express_100h_", 1
-            )
+        corrected = _express_entity_id(hass, price_entity_id)
+        if corrected != price_entity_id:
             _LOGGER.warning(
                 "Auto-correcting Express entity ID: %s → %s", price_entity_id, corrected
             )
