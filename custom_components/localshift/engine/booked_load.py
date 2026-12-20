@@ -46,15 +46,15 @@ def active_loads(bookings: Iterable[dict[str, Any]] | None) -> list[BookedLoad]:
 
 
 def booked_load_capture(
-    before: list[SlotContext],
-    after: list[SlotContext],
     bookings: Iterable[dict[str, Any]] | None,
 ) -> dict[str, Any] | None:
     """The booked load as handed to the planner, for a replay capture (#1257).
 
-    Per-slot extra kWh (margin included, non-zero slots only) and each active
-    booking's id, window and raw energy. No appliance names. None with nothing
-    booked, so a plan without bookings records nothing.
+    The margin in force and each active booking's id, status, window and raw
+    energy; no appliance names. It changes only when the bookings do, so
+    publishing it adds no recorder rows as slots roll by: replay recomputes the
+    per-slot extra from these .
+    None with nothing booked, so a plan without bookings records nothing.
     """
     active = [
         {
@@ -67,14 +67,7 @@ def booked_load_capture(
         for b in bookings or ()
         if b.get("status") in _ACTIVE and b.get("duration_min")
     ]
-    if not active:
-        return None
-    slots = []
-    for plain, loaded in zip(before, after, strict=True):
-        extra = round(loaded.consumption_kwh - plain.consumption_kwh, 4)
-        if extra:
-            slots.append({"timestamp_iso": plain.timestamp_iso, "extra_kwh": extra})
-    return {"margin": LOAD_MARGIN, "bookings": active, "slots": slots}
+    return {"margin": LOAD_MARGIN, "bookings": active} if active else None
 
 
 def with_booked_load(
