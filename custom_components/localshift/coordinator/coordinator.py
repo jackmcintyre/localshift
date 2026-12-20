@@ -1117,9 +1117,7 @@ class LocalShiftCoordinator:
         )
         # Issue #1295: serialised with evaluations, as a select pick is.
         async with in_flight:
-            return await self._battery_controller.set_self_consumption(
-                self.data, False
-            )
+            return await self._battery_controller.set_self_consumption(self.data, False)
 
     # ------------------------------------------------------------------
     # Helper methods
