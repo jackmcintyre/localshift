@@ -125,6 +125,10 @@ AUTOMATION = "switch.localshift_automation_enabled"
 DRY_RUN = "switch.localshift_dry_run"
 MODE = "select.localshift_optimization_mode"
 POWERWALL_SOC = "sensor.my_home_percentage_charged"
+CHARGE_FORCED = "binary_sensor.localshift_charge_forced"
+BATTERY_MODE = "select.localshift_battery_mode"
+# Battery-mode options that mean a charge is commanded right now.
+CHARGING_MODES = frozenset({"boost_charging", "grid_charging"})
 
 SOC_TOLERANCE_PCT = 5.0
 DW_ENTRY_TOLERANCE_PCT = 3.0
@@ -846,6 +850,32 @@ def _unreadable(ents: dict[str, dict]) -> list[str]:
     return problems
 
 
+def charge_commanded_now(ents: dict[str, dict]) -> Check:
+    """Is a charge commanded right now? The plan's slots cannot say (#1365).
+
+    FAIL when the forced-charge sensor is on or the battery-mode select shows a
+    charging mode. A missing or unavailable entity reads as unknown and passes,
+    so an install without them is not blocked.
+    """
+    active = []
+    unknown = []
+    for eid, is_charging in (
+        (CHARGE_FORCED, lambda v: v == "on"),
+        (BATTERY_MODE, lambda v: v in CHARGING_MODES),
+    ):
+        value = _state(ents, eid)
+        if value is None or value in ("unknown", "unavailable"):
+            unknown.append(eid)
+        elif is_charging(value):
+            active.append(f"{eid}={value}")
+    if active:
+        return Check("no charge commanded now", False, "; ".join(active))
+    detail = "none"
+    if unknown:
+        detail = f"unknown ({', '.join(unknown)} not readable)"
+    return Check("no charge commanded now", True, detail)
+
+
 def preflight(ents: dict[str, dict], now: datetime) -> list[Check]:
     """Is it safe to restart now? ``now`` must be timezone-aware local time."""
     unreadable = _unreadable(ents)
@@ -904,6 +934,7 @@ def preflight(ents: dict[str, dict], now: datetime) -> list[Check]:
             not charging,
             f"charge slots at {', '.join(charging)}" if charging else "none",
         ),
+        charge_commanded_now(ents),
         Check("backstop not active", not backstop, f"active={backstop}"),
         Check(
             f"runway slack over {RESTART_CLEAR_MIN} min",
