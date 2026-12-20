@@ -49,11 +49,18 @@ class _Powerwall:
         }
         self.writes: list[tuple[str, object]] = []
         self.fail_writes = False
+        self.fail_keys: set[str] = set()
+        self.gate: asyncio.Event | None = None
         self.hold_reserve_100: asyncio.Event | None = None
 
     async def _write(self, key: str, value: object) -> bool:
         await asyncio.sleep(0)
-        if self.fail_writes:
+        # Decided when the call starts, so a later change does not reach back.
+        fail = self.fail_writes or key in self.fail_keys
+        gate, self.gate = self.gate, None  # only the first write waits
+        if gate is not None:
+            await gate.wait()
+        if fail:
             return False
         self.hw[key] = value
         self.writes.append((key, value))
@@ -347,8 +354,136 @@ async def test_successful_automation_off_is_unchanged() -> None:
     assert notifications.send_transition_failed_notification.await_count == 0
 
 
-async def test_self_consumption_without_a_controller_reports_failure() -> None:
+async def test_self_consumption_without_a_controller_does_not_block_the_switch() -> (
+    None
+):
     coordinator, *_ = _rig(BatteryMode.SELF_CONSUMPTION)
     coordinator._battery_controller = None
 
-    assert await coordinator.async_set_self_consumption() is False
+    # Nothing is running before setup finishes, so there is nothing to fail and
+    # the switch must still be able to turn automation off.
+    assert await coordinator.async_set_self_consumption() is True
+
+
+async def _pending(task):
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not task.done()
+
+
+async def test_automatic_picked_mid_write_survives_the_failed_pick() -> None:
+    coordinator, _m, powerwall, select, _switch, notifications = _rig(
+        BatteryMode.SELF_CONSUMPTION
+    )
+    coordinator.set_switch_state(SWITCH_AUTOMATION_ENABLED, False)
+    coordinator.set_manual_override(True, reason="test")
+    coordinator.entry.options = {
+        **coordinator.entry.options,
+        "switch_state_automation_enabled": False,
+        "manual_battery_mode": "self_consumption",
+    }
+    powerwall.fail_writes = True
+    gate = powerwall.gate = asyncio.Event()
+    pick = asyncio.create_task(select.async_select_option("grid_charging"))
+    await _pending(pick)
+
+    powerwall.fail_writes = False
+    await select.async_select_option("automatic")
+    gate.set()
+    await pick
+
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is True
+    assert _options(coordinator)["switch_state_automation_enabled"] is True
+    assert coordinator.data.manual_override is False
+
+
+async def test_a_later_pick_is_not_undone_by_an_earlier_failed_one() -> None:
+    coordinator, _m, powerwall, select, _switch, _n = await _automated_grid_charge()
+    gate = asyncio.Event()
+    powerwall.fail_writes = True
+    powerwall.gate = gate
+    first = asyncio.create_task(select.async_select_option("self_consumption"))
+    await _pending(first)
+
+    powerwall.fail_writes = False
+    await select.async_select_option("grid_charging")
+    gate.set()
+    await first
+
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
+    assert coordinator.data.manual_override is True
+    assert _options(coordinator)["manual_battery_mode"] == "grid_charging"
+
+
+async def test_partial_write_is_a_failed_pick_too() -> None:
+    (
+        coordinator,
+        _m,
+        powerwall,
+        select,
+        _switch,
+        notifications,
+    ) = await _automated_grid_charge()
+    powerwall.fail_keys = {"backup_reserve"}  # the mode lands, the reserve does not
+
+    await select.async_select_option("self_consumption")
+
+    assert powerwall.hw["operation_mode"] == "self_consumption"
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is True
+    assert coordinator.data.manual_override is False
+    notifications.send_transition_failed_notification.assert_awaited_once()
+
+
+async def test_option_edited_mid_write_is_not_reverted_by_a_failed_automation_off() -> (
+    None
+):
+    coordinator, _m, powerwall, _select, switch, _n = await _automated_grid_charge()
+    coordinator.entry.options = {
+        **coordinator.entry.options,
+        "switch_state_automation_enabled": True,
+        "battery_target": 100,
+    }
+    gate = asyncio.Event()
+    powerwall.fail_writes = True
+    powerwall.gate = gate
+    off = asyncio.create_task(switch.async_turn_off())
+    await _pending(off)
+
+    coordinator.entry.options = {**coordinator.entry.options, "battery_target": 80}
+    gate.set()
+    await off
+
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is True
+    assert _options(coordinator)["battery_target"] == 80
+    assert _options(coordinator)["switch_state_automation_enabled"] is True
+
+
+async def test_failed_first_off_does_not_undo_a_later_off() -> None:
+    (
+        coordinator,
+        _m,
+        powerwall,
+        _select,
+        switch,
+        notifications,
+    ) = await _automated_grid_charge()
+    coordinator.entry.options = {
+        **coordinator.entry.options,
+        "switch_state_automation_enabled": True,
+    }
+    gate = asyncio.Event()
+    powerwall.fail_writes = True
+    powerwall.gate = gate
+    first = asyncio.create_task(switch.async_turn_off())
+    await _pending(first)
+
+    powerwall.fail_writes = False
+    await switch.async_turn_on()
+    await switch.async_turn_off()
+    gate.set()
+    await first
+
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
+    assert _options(coordinator)["switch_state_automation_enabled"] is False
+    notifications.send_automation_disabled_notification.assert_awaited_once()
+    assert notifications.send_transition_failed_notification.await_count == 0

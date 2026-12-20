@@ -36,6 +36,7 @@ from .const import (
     BatteryMode,
 )
 from .coordinator import LocalShiftCoordinator
+from .utils.option_restore import restore_unchanged
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,6 +109,8 @@ class LocalShiftSwitch(SwitchEntity):
         self.coordinator = coordinator
         self._entry = entry
         self._key = key
+        # Bumped by every on/off, so a failed write can tell it was overtaken (#1294).
+        self._action_generation = 0
 
         self._attr_unique_id = f"localshift_{key}"
         self._attr_name = SWITCH_NAMES[key]
@@ -153,6 +156,7 @@ class LocalShiftSwitch(SwitchEntity):
 
     async def async_turn_on(self, **_kwargs) -> None:
         """Turn the switch on."""
+        self._action_generation += 1
         # A hand-back is only real when the override was set: turning on an
         # already-on automation switch must stay a no-op recompute-wise (#622).
         handing_back = (
@@ -191,17 +195,20 @@ class LocalShiftSwitch(SwitchEntity):
 
     async def async_turn_off(self, **_kwargs) -> None:
         """Turn the switch off."""
+        self._action_generation += 1
+        generation = self._action_generation
         self.coordinator.set_switch_state(self._key, False)
         self.async_write_ha_state()
 
         # Persist state to config entry options
         option_key = f"{SWITCH_STATE_PREFIX}{self._key}"
         previous_options = self._entry.options
-        new_options = {**self._entry.options, option_key: False}
+        set_by_action = {option_key: False}
         if self._key == SWITCH_AUTOMATION_ENABLED:
             # Issue #1216: the write below puts the hardware in self
             # consumption, so an older saved pick must not outlive it.
-            new_options["manual_battery_mode"] = BatteryMode.SELF_CONSUMPTION.value
+            set_by_action["manual_battery_mode"] = BatteryMode.SELF_CONSUMPTION.value
+        new_options = {**self._entry.options, **set_by_action}
         self.hass.config_entries.async_update_entry(self._entry, options=new_options)
 
         if self._key == SWITCH_AUTOMATION_ENABLED:
@@ -212,13 +219,28 @@ class LocalShiftSwitch(SwitchEntity):
                 # Issue #1294: the battery was not returned to self consumption,
                 # so automation stays in control rather than going quiet with the
                 # battery still in its last automated mode, and the operator is
-                # told it failed instead of that it was done.
+                # told it failed instead of that it was done. A later on/off
+                # owns the outcome, and only the keys this action set go back,
+                # and only while they still hold its values.
+                still_ours = generation == self._action_generation and all(
+                    self._entry.options.get(key) == value
+                    for key, value in set_by_action.items()
+                )
+                if not still_ours:
+                    _LOGGER.warning(
+                        "Self consumption write failed, but a later action has "
+                        "taken over; leaving its state alone"
+                    )
+                    return
                 _LOGGER.error(
                     "Self consumption write failed; keeping LocalShift automation on"
                 )
                 self.coordinator.set_switch_state(self._key, True)
                 self.hass.config_entries.async_update_entry(
-                    self._entry, options=dict(previous_options)
+                    self._entry,
+                    options=restore_unchanged(
+                        self._entry.options, previous_options, set_by_action
+                    ),
                 )
                 if self.coordinator._notification_service is not None:
                     await self.coordinator._notification_service.send_transition_failed_notification(
