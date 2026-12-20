@@ -1995,3 +1995,58 @@ def test_dw_drop_is_not_excused_by_an_option_the_planner_does_not_read(key):
     )
     check = next(c for c in checks if c.name == "projected DW entry")
     assert not check.ok and "drop beyond" in check.detail
+
+
+def _commanded_ents(**states):
+    now = datetime(2026, 10, 14, 11, 2, tzinfo=SYDNEY)
+    ents = _plan_ents(now, ["hold"] * 12)
+    for eid, state in states.items():
+        if state is not None:
+            ents[eid] = {"state": state, "attributes": {}}
+    return now, ents
+
+
+def _preflight_detail(ents, now):
+    return next(
+        c for c in dc.preflight(ents, now) if c.name == "no charge commanded now"
+    )
+
+
+@pytest.mark.parametrize(
+    ("entity", "state", "fails"),
+    [
+        (dc.CHARGE_FORCED, "on", True),
+        (dc.CHARGE_FORCED, "off", False),
+        (dc.BATTERY_MODE, "boost_charging", True),
+        (dc.BATTERY_MODE, "grid_charging", True),
+        (dc.BATTERY_MODE, "self_consumption", False),
+        (dc.BATTERY_MODE, "hold", False),
+    ],
+)
+def test_preflight_refuses_a_charge_commanded_right_now(entity, state, fails):
+    now, ents = _commanded_ents(**{entity: state})
+    check = _preflight_detail(ents, now)
+    assert check.ok is not fails
+    assert (entity in check.detail) is fails
+
+
+@pytest.mark.parametrize("entity", [dc.CHARGE_FORCED, dc.BATTERY_MODE])
+@pytest.mark.parametrize("state", [None, "unavailable", "unknown"])
+def test_preflight_passes_as_unknown_when_the_entity_cannot_be_read(entity, state):
+    now, ents = _commanded_ents(**{entity: state})
+    check = _preflight_detail(ents, now)
+    assert check.ok and check.detail.startswith("unknown") and entity in check.detail
+
+
+def test_preflight_charge_commanded_does_not_hide_an_unrelated_failure():
+    now, ents = _commanded_ents(**{dc.CHARGE_FORCED: "on"})
+    assert "no charge commanded now" in _failed(dc.preflight(ents, now))
+
+
+def test_preflight_passes_once_the_charge_has_ended():
+    """20 Dec 14:40: the charge ended 14:37, so the entities read off/hold."""
+    now, ents = _commanded_ents(**{
+        dc.CHARGE_FORCED: "off",
+        dc.BATTERY_MODE: "self_consumption",
+    })
+    assert _failed(dc.preflight(ents, now)) == []
