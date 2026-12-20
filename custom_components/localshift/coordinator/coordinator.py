@@ -1050,7 +1050,7 @@ class LocalShiftCoordinator:
         # Issue #1160: mark the write in flight, as automated transitions do,
         # so the grid-charging listener does not revert it against the old
         # commanded mode. Issue #1295: it also takes the evaluation lock, so an
-        # automated recipe in flight finishes first and this write lands last.
+        # automated recipe in flight is cancelled and this write lands last.
         in_flight = (
             self._state_machine.manual_mode_write()
             if self._state_machine is not None

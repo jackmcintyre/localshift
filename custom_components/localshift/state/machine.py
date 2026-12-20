@@ -168,7 +168,12 @@ class StateMachine:
         self._in_mode_transition: bool = False
         # Issue #1295: the recipe in flight, so a manual write can cancel it.
         self._transition_task: asyncio.Task[bool] | None = None
-        self._superseded_by_manual: bool = False
+        # Manual writes cancelling or waiting for the recipe, and whether the
+        # last recipe was cut short by one (consumed by each caller right after
+        # _execute_mode_transition, which resets it).
+        self._manual_waiters: int = 0
+        self._cancelled_for_manual: asyncio.Task[bool] | None = None
+        self._recipe_superseded: bool = False
         self._manual_override_set_at: datetime | None = None
         # Track dynamic reserve for PROACTIVE_EXPORT mode
         self._proactive_export_reserve: float | None = None
@@ -1060,6 +1065,8 @@ class StateMachine:
         finally:
             self._transition_source_override = None
             self._quiet_transition_errors = False
+        if not success and self._recipe_superseded:
+            return  # a manual write took over: not a failure to back off from
         if not success:
             self._readiness_failures += 1
             _LOGGER.debug("Readiness fallback write failed, will retry")
@@ -1885,10 +1892,9 @@ class StateMachine:
         self, data: CoordinatorData, desired: BatteryMode, old_mode: BatteryMode
     ) -> None:
         """Handle failed mode transition."""
-        if self._superseded_by_manual:
+        if self._recipe_superseded:
             # Issue #1295: a manual write cancelled the recipe and owns the
             # hardware now. Not a failure to report or retry.
-            self._superseded_by_manual = False
             self._mode_desired_since.pop(desired, None)
             return
         _LOGGER.warning(
@@ -1975,6 +1981,11 @@ class StateMachine:
         Only the recipe is cancelled, never the evaluation around it, so the
         caller sees an ordinary failed transition and the lock is released.
         """
+        if self._manual_waiters > 0:
+            # A manual write is waiting for the lock: do not start a recipe it
+            # would have to cancel.
+            self._recipe_superseded = True
+            return False
         task = asyncio.ensure_future(
             self._dispatch_mode_transition(target, data, config, dry_run)
         )
@@ -1982,14 +1993,19 @@ class StateMachine:
         try:
             return await task
         except asyncio.CancelledError:
-            if not self._superseded_by_manual:
+            current = asyncio.current_task()
+            if self._cancelled_for_manual is not task or (
+                current is not None and current.cancelling()
+            ):
+                # Not a takeover, or this evaluation itself is being cancelled
+                # (stop(), shutdown): propagate (Issue #1152).
                 raise
-            _LOGGER.warning(
-                "%s recipe cancelled: a manual write took over", target.value
-            )
+            self._recipe_superseded = True
+            _LOGGER.info("%s recipe cancelled: a manual write took over", target.value)
             return False
         finally:
             self._transition_task = None
+            self._cancelled_for_manual = None
 
     async def _execute_mode_transition(
         self, data: CoordinatorData, target: BatteryMode
@@ -2002,6 +2018,7 @@ class StateMachine:
         """
         dry_run = self._get_switch_state("dry_run")
         self._in_mode_transition = True
+        self._recipe_superseded = False
         transition_success = True
 
         try:
@@ -2030,7 +2047,9 @@ class StateMachine:
                     )
                 else:
                     _LOGGER.log(
-                        logging.DEBUG
+                        logging.INFO
+                        if self._recipe_superseded
+                        else logging.DEBUG
                         if self._quiet_transition_errors
                         else logging.ERROR,
                         "%s mode transition FAILED",
@@ -2451,6 +2470,8 @@ class StateMachine:
                     # runs on success, so a failed probe would otherwise leave the
                     # override armed and mislabel the next genuine transition.
                     self._transition_source_override = None
+                if not probe_success and self._recipe_superseded:
+                    return True  # a manual write took over: not a failed probe
                 if probe_success:
                     _LOGGER.info(
                         "[TESLA OVERRIDE] Re-probe succeeded after %s — control "
@@ -2758,6 +2779,9 @@ class StateMachine:
                 self._transition_source_override = None
             self._last_health_correction = now
 
+            if not correction_success and self._recipe_superseded:
+                return  # a manual write took over: nothing to correct or report
+
             if correction_success:
                 _LOGGER.info(
                     "[HEALTH CHECK] Correction successful for mode %s",
@@ -2862,19 +2886,22 @@ class StateMachine:
         the grid-charging listener reverts the write's own switch-on against
         the old commanded mode.
         """
-        task = self._transition_task
-        if task is not None and not task.done():
-            # Issue #1295: do not queue behind a recipe that would then finish
-            # on top of the operator's write. Cancel it, then write.
-            self._superseded_by_manual = True
-            task.cancel()
-        async with self._evaluate_lock:
-            self._superseded_by_manual = False
-            self._in_mode_transition = True
-            try:
-                yield
-            finally:
-                self._in_mode_transition = False
+        self._manual_waiters += 1
+        try:
+            task = self._transition_task
+            if task is not None and not task.done():
+                # Issue #1295: do not queue behind a recipe that would then
+                # finish on top of the operator's write. Cancel it, then write.
+                self._cancelled_for_manual = task
+                task.cancel()
+            async with self._evaluate_lock:
+                self._in_mode_transition = True
+                try:
+                    yield
+                finally:
+                    self._in_mode_transition = False
+        finally:
+            self._manual_waiters -= 1
 
     def stop(self) -> None:
         """Refuse all further work on this instance (Issue #1149).

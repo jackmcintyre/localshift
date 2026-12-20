@@ -1,17 +1,19 @@
 """Issue #1295: manual writes are serialised with the recipe in flight."""
 
-
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from homeassistant.core import Context
+
 from custom_components.localshift.const import SWITCH_AUTOMATION_ENABLED, BatteryMode
 from custom_components.localshift.coordinator import LocalShiftCoordinator
-import asyncio
 from custom_components.localshift.integration.controller import BatteryController
 from custom_components.localshift.select import BatteryModeSelect
 from custom_components.localshift.state.machine import StateMachine
 from custom_components.localshift.switch import LocalShiftSwitch
 from custom_components.localshift.utils.validation import IntegrationStatus
+
 
 @pytest.fixture
 def mock_hass_with_services():
@@ -21,9 +23,9 @@ def mock_hass_with_services():
     hass.services.async_call = AsyncMock()
     hass.states = MagicMock()
     hass.async_create_task = MagicMock(
-        side_effect=lambda coro, name=None: coro.close()
-        if hasattr(coro, "close")
-        else None
+        side_effect=lambda coro, name=None: (
+            coro.close() if hasattr(coro, "close") else None
+        )
     )
     return hass
 
@@ -89,7 +91,10 @@ class _Powerwall:
             and self.hw["export_mode"] == expected_export_mode
         )
         if expected_grid_charging_allowed is not None:
-            ok = ok and self.hw["grid_charging_allowed"] == expected_grid_charging_allowed
+            ok = (
+                ok
+                and self.hw["grid_charging_allowed"] == expected_grid_charging_allowed
+            )
         return ok
 
 
@@ -122,7 +127,9 @@ def _rig(plan_mode: BatteryMode):
 
     coordinator = LocalShiftCoordinator(hass, entry)
     powerwall = _Powerwall()
-    controller = BatteryController(hass, coordinator.get_entity_id, coordinator.get_option)
+    controller = BatteryController(
+        hass, coordinator.get_entity_id, coordinator.get_option
+    )
     controller._service_client = powerwall
     controller._validator = powerwall
     controller.read_fresh_soc = MagicMock(return_value=None)
@@ -191,7 +198,9 @@ def _sync_data_from_hardware(coordinator, powerwall) -> None:
 
 @pytest.mark.parametrize("path", ["select_self_consumption", "automation_switch_off"])
 async def test_manual_write_is_not_overwritten_by_the_recipe_in_flight(path) -> None:
-    coordinator, machine, powerwall, select, switch, _n = _rig(BatteryMode.GRID_CHARGING)
+    coordinator, machine, powerwall, select, switch, _n = _rig(
+        BatteryMode.GRID_CHARGING
+    )
     powerwall.hold_reserve_100 = asyncio.Event()
 
     automated = asyncio.create_task(coordinator._evaluate_state_machine())
@@ -239,7 +248,9 @@ async def test_cancelled_recipe_is_not_reported_as_a_failure_or_retried() -> Non
 
 
 async def test_cancelling_the_evaluation_itself_still_propagates() -> None:
-    coordinator, _machine, powerwall, _select, _switch, _n = _rig(BatteryMode.GRID_CHARGING)
+    coordinator, _machine, powerwall, _select, _switch, _n = _rig(
+        BatteryMode.GRID_CHARGING
+    )
     powerwall.hold_reserve_100 = asyncio.Event()
     automated = asyncio.create_task(coordinator._evaluate_state_machine())
     for _ in range(20):
@@ -247,3 +258,54 @@ async def test_cancelling_the_evaluation_itself_still_propagates() -> None:
     automated.cancel()
     with pytest.raises(asyncio.CancelledError):
         await automated
+
+
+async def test_stop_during_a_manual_takeover_still_cancels_the_evaluation() -> None:
+    """F1: an outer cancel in the tick a manual write cancels the recipe is not swallowed."""
+    coordinator, machine, powerwall, select, _switch, _n = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    powerwall.hold_reserve_100 = asyncio.Event()
+    automated = asyncio.create_task(coordinator._evaluate_state_machine())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    manual = asyncio.create_task(select.async_select_option("self_consumption"))
+    await asyncio.sleep(0)
+    machine.stop()
+    with pytest.raises(asyncio.CancelledError):
+        await automated
+    await manual
+
+
+async def test_cancelled_manual_waiter_leaves_nothing_behind() -> None:
+    """F2: a manual write cancelled while waiting does not leave the supersede state set."""
+    coordinator, machine, powerwall, select, _switch, notifications = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    powerwall.hold_reserve_100 = asyncio.Event()
+    automated = asyncio.create_task(coordinator._evaluate_state_machine())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    manual = asyncio.create_task(select.async_select_option("self_consumption"))
+    await asyncio.sleep(0)
+    manual.cancel()
+    await asyncio.gather(manual, return_exceptions=True)
+    await automated
+    assert machine._manual_waiters == 0
+    assert machine.in_mode_transition is False
+
+
+async def test_no_recipe_starts_while_a_manual_write_waits() -> None:
+    """F2: a recipe about to start while a manual write waits is not started."""
+    coordinator, machine, powerwall, _select, _switch, _n = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    machine._manual_waiters = 1
+    config = machine._get_mode_config(BatteryMode.GRID_CHARGING, coordinator.data)
+    ok = await machine._run_dispatch(
+        BatteryMode.GRID_CHARGING, coordinator.data, config, False
+    )
+    assert ok is False
+    assert machine._recipe_superseded is True
+    assert powerwall.writes == []
+    machine._manual_waiters = 0

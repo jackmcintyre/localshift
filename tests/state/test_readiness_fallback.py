@@ -249,6 +249,22 @@ class TestPriceOutageAfterStartup:
         assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
         assert rig.controller.set_self_consumption.await_count == 6
 
+    def test_superseded_fallback_is_not_a_failed_attempt(self, rig, caplog):
+        """#1295: a manual write cut the fallback short; no backoff is spent."""
+        rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+
+        async def _superseded(data, target):
+            rig.machine._recipe_superseded = True
+            return False
+
+        rig.machine._execute_mode_transition = _superseded
+        rig.lose_prices()
+        rig.tick()
+        rig.tick(CONFIRM)
+        rig.tick(timedelta(seconds=60))
+
+        assert rig.machine._readiness_failures == 0
+
     def test_fallback_retries_after_a_prolonged_outage(self, rig: _Rig) -> None:
         """Keep the capped retry interval even after forty failed writes."""
         rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
