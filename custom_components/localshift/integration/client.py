@@ -7,7 +7,11 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from ..const import TESLEMETRY_EXPORT_BATTERY_OK, TESLEMETRY_EXPORT_PV_ONLY
+from ..const import (
+    SERVICE_CALL_TIMEOUT_SECONDS,
+    TESLEMETRY_EXPORT_BATTERY_OK,
+    TESLEMETRY_EXPORT_PV_ONLY,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -22,6 +26,29 @@ class PowerwallServiceClient:
     def __init__(self, hass: HomeAssistant, get_entity_id_func: callable) -> None:
         self.hass = hass
         self._get_entity_id = get_entity_id_func
+
+    async def _call_service(
+        self, domain: str, service: str, data: dict[str, object]
+    ) -> None:
+        """Call an HA service, bounded by SERVICE_CALL_TIMEOUT_SECONDS (#1369).
+
+        A blocking ``async_call`` has no timeout of its own, so a hung
+        Teslemetry/Tesla call would hold the evaluation lock for ever. On
+        expiry this raises ``TimeoutError``, which every caller already
+        counts as a failed write. A cancellation from outside (stop(), or a
+        manual write superseding the recipe, #1368) is not turned into a
+        timeout: ``asyncio.timeout`` only converts its own expiry.
+        """
+        try:
+            async with asyncio.timeout(SERVICE_CALL_TIMEOUT_SECONDS):
+                await self.hass.services.async_call(
+                    domain, service, data, blocking=True
+                )
+        except TimeoutError as exc:
+            raise TimeoutError(
+                f"{domain}.{service} did not return within "
+                f"{SERVICE_CALL_TIMEOUT_SECONDS:g}s"
+            ) from exc
 
     async def set_export_mode(self, mode: str) -> bool:
         """Set the Teslemetry allow_export mode (pv_only or battery_ok).
@@ -38,11 +65,8 @@ class PowerwallServiceClient:
         _LOGGER.info("[TRANSITION] Setting export mode: %s -> %s", entity_id, mode)
 
         try:
-            await self.hass.services.async_call(
-                "select",
-                "select_option",
-                {"entity_id": entity_id, "option": mode},
-                blocking=True,
+            await self._call_service(
+                "select", "select_option", {"entity_id": entity_id, "option": mode}
             )
             elapsed = time.monotonic() - start_time
             _LOGGER.info("[TRANSITION] Export mode set to %s in %.2fs", mode, elapsed)
@@ -70,11 +94,8 @@ class PowerwallServiceClient:
         _LOGGER.info("[TRANSITION] Setting operation mode: %s -> %s", entity_id, mode)
 
         try:
-            await self.hass.services.async_call(
-                "select",
-                "select_option",
-                {"entity_id": entity_id, "option": mode},
-                blocking=True,
+            await self._call_service(
+                "select", "select_option", {"entity_id": entity_id, "option": mode}
             )
             elapsed = time.monotonic() - start_time
             _LOGGER.info(
@@ -104,11 +125,8 @@ class PowerwallServiceClient:
         _LOGGER.info("[TRANSITION] Setting backup reserve: %s -> %s", entity_id, value)
 
         try:
-            await self.hass.services.async_call(
-                "number",
-                "set_value",
-                {"entity_id": entity_id, "value": value},
-                blocking=True,
+            await self._call_service(
+                "number", "set_value", {"entity_id": entity_id, "value": value}
             )
             elapsed = time.monotonic() - start_time
             _LOGGER.info(
@@ -161,12 +179,7 @@ class PowerwallServiceClient:
             )
 
             try:
-                await self.hass.services.async_call(
-                    "switch",
-                    service,
-                    {"entity_id": entity_id},
-                    blocking=True,
-                )
+                await self._call_service("switch", service, {"entity_id": entity_id})
                 elapsed = time.monotonic() - start_time
 
                 # Verify the state actually changed

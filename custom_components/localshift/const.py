@@ -642,6 +642,15 @@ STATE_CHANGE_COALESCE_SECONDS = 15
 # Re-read the reserve after this delay and, if it reverted, re-issue the write
 # once and poll for it to stick before declaring the transition successful.
 VALIDATION_RESERVE_SETTLE_SECONDS = 10
+
+# Upper bound on one blocking Powerwall/Teslemetry service call (#1369).
+# HA's blocking ``async_call`` has no timeout, so a hung cloud call would hold
+# the evaluation lock without limit. 30s is three times the 10s the code
+# already allows for a write to show up in the hardware state (validation
+# timeout and reserve settle above), so a slow but working call is not failed,
+# and a hang releases the lock within half a minute. A timeout counts as a
+# failed write.
+SERVICE_CALL_TIMEOUT_SECONDS = 30
 VALIDATION_RESERVE_RETRY_TIMEOUT_SECONDS = 10
 
 # -----------------------------------------------------------------------------
