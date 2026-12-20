@@ -47,7 +47,7 @@ from ..pricing import (
     PRICING_SOURCE_AMBER_EXPRESS,
     PricingProvider,
 )
-from ..pricing.provider import missing_price_log_level
+from ..pricing.provider import AmberProvider, missing_price_log_level
 from ..pricing.types import ForecastSlot
 from ..utils.validation import EntityValidator
 
@@ -225,16 +225,23 @@ class StateReader:
 
         # Read shadow forecasts - use provider if available
         if self.pricing_provider is not None:
-            # Use pricing provider to read shadow forecasts
+            # The shadow entity is in the OTHER source's spelling, so it is read
+            # as that source: the Express provider would map a base Amber id back
+            # to its Express form and the shadow would equal the primary (#1362).
+            shadow_provider = (
+                AmberProvider()
+                if shadow_source == PRICING_SOURCE_AMBER
+                else self.pricing_provider
+            )
             shadow_general_forecast = [
                 asdict(slot)
-                for slot in self.pricing_provider.read_forecasts(
+                for slot in shadow_provider.read_forecasts(
                     self.hass, shadow_general_entity
                 )
             ]
             shadow_feed_in_forecast = [
                 asdict(slot)
-                for slot in self.pricing_provider.read_forecasts(
+                for slot in shadow_provider.read_forecasts(
                     self.hass, shadow_feed_in_entity
                 )
             ]

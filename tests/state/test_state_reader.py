@@ -2474,3 +2474,68 @@ def test_read_shadow_prices_fallback_without_provider(mock_hass, mock_entry):
     # Should have fallback data (empty lists since mocked hass returns None)
     assert isinstance(shadow["general_forecast_shadow"], list)
     assert isinstance(shadow["feed_in_forecast_shadow"], list)
+
+
+def test_shadow_forecast_reads_the_base_amber_entity_and_does_not_remap(
+    mock_hass, mock_entry, mock_entity_validator, caplog
+):
+    """Express primary, base Amber shadow: no remap back to Express (#1362)."""
+    import logging
+
+    from custom_components.localshift.const import (
+        CONF_PRICING_DATA_SOURCE,
+        PRICING_SOURCE_AMBER_EXPRESS,
+    )
+    from custom_components.localshift.pricing.provider import AmberExpressProvider
+    from custom_components.localshift.state.reader import StateReader
+
+    mock_entry.data[CONF_PRICING_DATA_SOURCE] = PRICING_SOURCE_AMBER_EXPRESS
+    mock_entry.data["pricing_general_price"] = "sensor.amber_express_home_general_price"
+    mock_entry.data["pricing_feed_in_price"] = "sensor.amber_express_home_feed_in_price"
+    slot = {
+        "start_time": "2026-03-16T12:00:01+11:00",
+        "end_time": "2026-03-16T12:30:00+11:00",
+        "per_kwh": 0.31,
+        "demand_window": False,
+    }
+    states = {
+        "sensor.home_general_price": MagicMock(state="0.30", attributes={}),
+        "sensor.home_feed_in_price": MagicMock(state="0.10", attributes={}),
+        "sensor.home_general_forecast": MagicMock(
+            state="x", attributes={"forecasts": [slot]}
+        ),
+        "sensor.home_feed_in_forecast": MagicMock(
+            state="x", attributes={"forecasts": [slot]}
+        ),
+        # The Express twins exist too: a remap would land on these.
+        "sensor.amber_express_home_general_price": MagicMock(
+            state="0.99", attributes={}
+        ),
+        "sensor.amber_express_home_feed_in_price": MagicMock(
+            state="0.99", attributes={}
+        ),
+        "sensor.amber_express_home_general_price_detailed": MagicMock(
+            state="x", attributes={"forecasts": [{**slot, "per_kwh": 0.99}]}
+        ),
+    }
+    looked_up = []
+
+    def get(entity_id):
+        looked_up.append(entity_id)
+        return states.get(entity_id)
+
+    mock_hass.states.get.side_effect = get
+
+    reader = StateReader(
+        mock_hass,
+        mock_entry,
+        mock_entity_validator,
+        pricing_provider=AmberExpressProvider(),
+    )
+    with caplog.at_level(logging.WARNING):
+        result = reader._read_shadow_prices()
+
+    assert result["general_price_shadow"] == 0.30
+    assert [s["per_kwh"] for s in result["general_forecast_shadow"]] == [0.31]
+    assert not any("amber_express" in e for e in looked_up if "forecast" in e)
+    assert not [r for r in caplog.records if "Auto-correcting" in r.getMessage()]
