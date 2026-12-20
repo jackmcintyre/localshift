@@ -2093,6 +2093,54 @@ class TestGridChargingListenerCooldown:
         assert scheduled == []
 
     @pytest.mark.asyncio
+    async def test_hung_listener_write_times_out_and_is_not_retried(
+        self, state_machine, mock_hass, mock_battery_controller, monkeypatch
+    ):
+        """The listener's write is bounded too (#1369)."""
+        from custom_components.localshift.integration import client as client_module
+
+        monkeypatch.setattr(client_module, "SERVICE_CALL_TIMEOUT_SECONDS", 0.01)
+        captured, scheduled, _ = self._arm(
+            state_machine, mock_hass, mock_battery_controller, monkeypatch
+        )
+
+        async def _hang(*_a, **_k):
+            await asyncio.Event().wait()
+
+        mock_hass.services.async_call = AsyncMock(side_effect=_hang)
+
+        captured["callback"](self._make_event("on"))
+        await asyncio.wait_for(asyncio.sleep(0.1), 1)
+
+        assert mock_hass.services.async_call.await_count == 1
+        assert scheduled == []
+
+    @pytest.mark.asyncio
+    async def test_outer_cancel_during_listener_write_propagates_unstamped(
+        self, state_machine, mock_hass, mock_battery_controller, monkeypatch
+    ):
+        """A cancel from outside is not a timeout and records no correction."""
+        self._arm(state_machine, mock_hass, mock_battery_controller, monkeypatch)
+
+        async def _hang(*_a, **_k):
+            await asyncio.Event().wait()
+
+        mock_hass.services.async_call = AsyncMock(side_effect=_hang)
+        before = state_machine._last_listener_correction
+
+        task = asyncio.create_task(
+            state_machine._reactive_correct_grid_charging(mock_hass, self._ENTITY)
+        )
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert mock_hass.services.async_call.await_count == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert state_machine._last_listener_correction == before
+
+    @pytest.mark.asyncio
     async def test_recheck_writes_nothing_once_the_switch_is_off(
         self, state_machine, mock_hass, mock_battery_controller, monkeypatch
     ):

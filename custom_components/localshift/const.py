@@ -642,6 +642,19 @@ STATE_CHANGE_COALESCE_SECONDS = 15
 # Re-read the reserve after this delay and, if it reverted, re-issue the write
 # once and poll for it to stick before declaring the transition successful.
 VALIDATION_RESERVE_SETTLE_SECONDS = 10
+
+# Upper bound on one blocking Powerwall/Teslemetry service call (#1369).
+# Teslemetry uses HA's shared aiohttp session with no timeout of its own
+# (tesla-fleet-api 1.4.2 fleet.py), so the old effective bound was aiohttp's
+# 300s default per call: about 15 minutes across the three grid-charging
+# attempts, all of it under the evaluation lock. Live decision-lag data (260
+# transitions, 1 Nov-21 Dec 2026) shows a whole recipe takes 2.2-4.8s, with one
+# 26.3s outlier that may be a single call. 60s is about 2.3x that worst tail,
+# so a slow but working call is not failed. Trade-off: a command that timed out
+# may still land late; the retries are idempotent and validation, the health
+# check and the grid-charging listener correct the rest. A timeout counts as a
+# failed write.
+SERVICE_CALL_TIMEOUT_SECONDS = 60
 VALIDATION_RESERVE_RETRY_TIMEOUT_SECONDS = 10
 
 # -----------------------------------------------------------------------------
