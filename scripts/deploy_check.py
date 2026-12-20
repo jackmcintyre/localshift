@@ -27,6 +27,24 @@ below dw_entry_actual_target_pct minus the tolerance. A missing or unparseable
 dw_entry_actual_at (an ISO timestamp with an offset is required) keeps the plain
 comparison.
 
+Same-window projected DW entry (#1268) fails only on a drop larger than
+DW_ENTRY_TOLERANCE_PCT. A rise is never a failure and is reported as
+informational. A drop beyond the tolerance is informational, not a failure,
+only when a planner input provably changed after the baseline (see below).
+
+Operator edits (#1268). The config entry's modified_at is read from HA (a
+read-only GET of /api/config/config_entries/entry). When it falls after the
+before dump's pulled_at and before the restart, an operator edit happened
+between baseline and restart: undeclared config_options changes and a DW entry
+drop are then reported as informational ("PASS ... informational"). A DW drop is
+excused only when the planner's own config_options (the summary attribute)
+differ between the dumps as well: a notify, weather or dry-run edit, or a
+switch entity flip that is not in config_options, does not excuse it (declare
+those in expected-changes.json). It is
+entry-wide, not per option, and a change with no readable timestamp, one
+before the baseline, or one after the restart (a startup migration) still
+fails, as does a declared change whose values do not match.
+
 Entity health judges the health sensor's per-entity entries. Every entry must be
 healthy except an OPTIONAL one (its "category") that was already down, with the
 same status, in the before dump: that is reported, not failed. A new optional
@@ -309,6 +327,7 @@ def check_attributes(
     allow_removed: set[str],
     expected: dict[str, tuple] | None = None,
     allowed_changes: frozenset[str] = frozenset(),
+    edit_evidence: str | None = None,
 ) -> list[Check]:
     checks = []
     for eid in (SUMMARY, PLAN):
@@ -332,18 +351,56 @@ def check_attributes(
         )
     else:
         checks.append(
-            _config_check(opts_before, opts_after, expected or {}, allowed_changes)
+            _config_check(
+                opts_before, opts_after, expected or {}, allowed_changes, edit_evidence
+            )
         )
     return checks
 
 
-def _config_check(opts_before, opts_after, expected, allowed) -> Check:
+def dump_time(path: Path) -> datetime | None:
+    """When a dump was pulled (``meta.pulled_at``), or None if it does not say."""
+    try:
+        value = json.loads(Path(path).read_text())["meta"]["pulled_at"]
+        parsed = datetime.fromisoformat(value)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return parsed if parsed.tzinfo else parsed.astimezone()
+
+
+def operator_edit_evidence(
+    baseline_at: datetime | None,
+    restart_at: datetime | None,
+    modified_at: datetime | None,
+) -> str | None:
+    """Describe a provable operator edit between baseline and restart, or None.
+
+    The config entry's modified_at must fall after the baseline dump and before
+    the restart. After the restart it could be a startup migration, which is
+    the build's own doing and must still be judged. Any missing time: no proof.
+    """
+    if baseline_at is None or restart_at is None or modified_at is None:
+        return None
+    restart = restart_at if restart_at.tzinfo else restart_at.astimezone()
+    if baseline_at < modified_at < restart:
+        return (
+            f"config entry modified {modified_at:%H:%M:%S}, "
+            f"after the baseline {baseline_at:%H:%M:%S}"
+        )
+    return None
+
+
+def _config_check(
+    opts_before, opts_after, expected, allowed, edit_evidence: str | None = None
+) -> Check:
     """Fail on any option that changed, unless the change was declared.
 
     A change declared in the expected-changes file passes only when both its
     old and new values match; --allow-config-change passes any change of a key.
+    An undeclared change passes as informational when ``edit_evidence`` proves
+    an operator edit after the baseline (#1268).
     """
-    changed, ok_expected, ok_allowed = [], [], []
+    changed, ok_expected, ok_allowed, informational = [], [], [], []
     for k in sorted(set(opts_before) | set(opts_after)):
         old, new = opts_before.get(k), opts_after.get(k)
         if old == new:
@@ -356,6 +413,8 @@ def _config_check(opts_before, opts_after, expected, allowed) -> Check:
         elif k in expected:
             want_old, want_new = expected[k]
             changed.append(f"{seen} (declared {want_old!r}->{want_new!r})")
+        elif edit_evidence:
+            informational.append(seen)
         else:
             changed.append(seen)
     parts = [
@@ -364,6 +423,10 @@ def _config_check(opts_before, opts_after, expected, allowed) -> Check:
             ("changed", changed),
             ("expected", ok_expected),
             ("allowed", ok_allowed),
+            (
+                f"informational, not declared ({edit_evidence})",
+                informational,
+            ),
         )
         if items
     ]
@@ -414,7 +477,12 @@ def check_switches(before, after) -> list[Check]:
     ]
 
 
-def check_plan(before, after, allow_dw_entry_move: bool) -> list[Check]:
+def check_plan(
+    before,
+    after,
+    allow_dw_entry_move: bool,
+    edit_evidence: str | None = None,
+) -> list[Check]:
     summary = _attrs(after, SUMMARY)
     checks = [
         Check(
@@ -472,14 +540,54 @@ def check_plan(before, after, allow_dw_entry_move: bool) -> list[Check]:
             detail += f" (below target {target} - {DW_ENTRY_TOLERANCE_PCT})"
         checks.append(Check("projected DW entry", not below, detail))
     else:
-        # Both null is legitimate: no demand window left in the horizon.
-        dw_ok = (dw_before is None and dw_after is None) or (
-            dw_before is not None
-            and dw_after is not None
-            and abs(dw_after - dw_before) <= DW_ENTRY_TOLERANCE_PCT
+        options_changed = _planner_options(before) != _planner_options(after)
+        checks.append(
+            _same_window_dw_entry(dw_before, dw_after, edit_evidence, options_changed)
         )
-        checks.append(Check("projected DW entry", dw_ok, f"{dw_before} -> {dw_after}"))
     return checks
+
+
+# config_options keys that cannot explain a DW entry move: comparison_mode only
+# gates the shadow comparison, and ha_timezone is not an operator edit.
+NON_PLANNER_OPTION_KEYS = frozenset({"comparison_mode", "ha_timezone"})
+
+
+def _planner_options(ents) -> dict:
+    options = _attrs(ents, SUMMARY).get("config_options") or {}
+    return {k: v for k, v in options.items() if k not in NON_PLANNER_OPTION_KEYS}
+
+
+def _same_window_dw_entry(
+    dw_before, dw_after, edit_evidence, options_changed: bool = False
+) -> Check:
+    """Same window: fail only on a drop beyond the tolerance (#1268).
+
+    A rise is never a failure. A drop beyond the tolerance is informational,
+    not a failure, only when ``edit_evidence`` proves an edit after the baseline
+    AND the planner's config_options differ between the dumps (``options_changed``):
+    an edit the planner does not read cannot explain a drop.
+    """
+    name = "projected DW entry"
+    # Both null is legitimate: no demand window left in the horizon.
+    if dw_before is None and dw_after is None:
+        return Check(name, True, f"{dw_before} -> {dw_after}")
+    if dw_before is None or dw_after is None:
+        return Check(name, False, f"{dw_before} -> {dw_after}")
+    detail = f"{dw_before} -> {dw_after}"
+    drop = dw_before - dw_after
+    if drop <= 0:
+        if -drop > DW_ENTRY_TOLERANCE_PCT:
+            detail += " (rise, informational)"
+        return Check(name, True, detail)
+    if drop <= DW_ENTRY_TOLERANCE_PCT:
+        return Check(name, True, detail)
+    if edit_evidence and options_changed:
+        return Check(
+            name,
+            True,
+            f"{detail} (drop, informational: a planner option changed; {edit_evidence})",
+        )
+    return Check(name, False, f"{detail} (drop beyond {DW_ENTRY_TOLERANCE_PCT})")
 
 
 def _entry_time(value) -> datetime | None:
@@ -818,7 +926,11 @@ def run_checks(
     expect_recompile=False,
     expected_config=None,
     allow_config_changes=frozenset(),
+    baseline_at=None,
+    config_modified_at=None,
 ) -> list[Check]:
+    log_checks, restart = check_log(log_lines, now)
+    edit_evidence = operator_edit_evidence(baseline_at, restart, config_modified_at)
     checks = check_entities(before, after, set(allow_removed_entities))
     checks += check_attributes(
         before,
@@ -826,10 +938,10 @@ def run_checks(
         set(allow_removed_attrs),
         expected_config,
         frozenset(allow_config_changes),
+        edit_evidence,
     )
     checks += check_switches(before, after)
-    checks += check_plan(before, after, allow_dw_entry_move)
-    log_checks, restart = check_log(log_lines, now)
+    checks += check_plan(before, after, allow_dw_entry_move, edit_evidence)
     checks += log_checks
     if component_dir is not None and restart is not None:
         checks.append(check_compiled(Path(component_dir), restart, expect_recompile))
@@ -881,6 +993,33 @@ def fetch_live_states() -> dict[str, dict]:
     with urllib.request.urlopen(req, timeout=60) as resp:
         states = json.loads(resp.read().decode())
     return {s["entity_id"]: s for s in states if bucket(s["entity_id"])}
+
+
+def fetch_config_entry_modified(domain: str = "localshift") -> datetime | None:
+    """When the integration's config entry was last modified, or None.
+
+    A read-only GET of /api/config/config_entries/entry (modified_at is epoch
+    seconds). Any failure or a missing field reads as no proof: None.
+    """
+    import types
+    import urllib.request
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from ha_entity_dump import resolve_credentials
+
+    try:
+        url, token = resolve_credentials(types.SimpleNamespace(url=None, token=None))
+        req = urllib.request.Request(
+            f"{url}/api/config/config_entries/entry?domain={domain}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            entries = json.loads(resp.read().decode())
+        stamps = [float(e["modified_at"]) for e in entries]
+    except (Exception, SystemExit):  # noqa: BLE001 - no timestamp means no proof
+        # resolve_credentials exits when there are no credentials.
+        return None
+    return datetime.fromtimestamp(max(stamps)).astimezone() if stamps else None
 
 
 def _api_up(urlopen=None) -> bool:
@@ -1089,7 +1228,7 @@ def wait_settled(
     return after
 
 
-def _judge(before, after, args, expected_config) -> int:
+def _judge(before, after, args, expected_config, baseline_at=None) -> int:
     """Run every check and print the table: 0 pass, 1 a check failed, 2 no verdict."""
     log_lines = (
         args.log.read_text(errors="replace").splitlines()
@@ -1109,6 +1248,8 @@ def _judge(before, after, args, expected_config) -> int:
             expect_recompile=args.expect_recompile,
             expected_config=expected_config,
             allow_config_changes=frozenset(args.allow_config_change),
+            baseline_at=baseline_at,
+            config_modified_at=fetch_config_entry_modified(),
         )
     except StartTimeUnknown as exc:
         print(str(exc))
@@ -1192,7 +1333,7 @@ def _main(argv=None) -> int:
         print(f"NOT SETTLED: re-run later\n  {reason}")
         return NOT_SETTLED_EXIT
 
-    return _judge(before, after, args, expected_config)
+    return _judge(before, after, args, expected_config, dump_time(args.before))
 
 
 if __name__ == "__main__":

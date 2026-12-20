@@ -838,3 +838,30 @@ def _no_real_booking_storage():
     store.async_save = AsyncMock()
     with patch("custom_components.localshift.bookings.Store", return_value=store):
         yield
+
+
+_DEPLOY_CHECK_MODULES = {"test_deploy_check", "test_deployer_script_paths"}
+
+
+@pytest.fixture(autouse=True)
+def _deploy_check_never_reaches_live_ha(request, monkeypatch):
+    """No deploy-check test may resolve credentials for, or open a socket to, HA.
+
+    scripts/deploy_check.py reads the config entry's modified_at over the API
+    (#1268). Every test gets that read stubbed to "no proof"; the two modules
+    that drive dc.main also get urlopen blocked, so a new live call fails loudly
+    instead of quietly querying the house. A test that exercises the read
+    replaces urlopen itself.
+    """
+    from scripts import deploy_check
+
+    monkeypatch.setattr(
+        deploy_check, "fetch_config_entry_modified", lambda *a, **k: None
+    )
+    if request.module.__name__.rsplit(".", 1)[-1] in _DEPLOY_CHECK_MODULES:
+        import urllib.request
+
+        def _blocked(*args, **kwargs):
+            raise AssertionError("a deploy-check test tried to reach live HA")
+
+        monkeypatch.setattr(urllib.request, "urlopen", _blocked)
