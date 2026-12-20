@@ -15,26 +15,6 @@ from custom_components.localshift.switch import LocalShiftSwitch
 from custom_components.localshift.utils.validation import IntegrationStatus
 
 
-@pytest.fixture
-def mock_hass_with_services():
-    """As tests/coordinator/conftest.py."""
-    hass = MagicMock()
-    hass.services = MagicMock()
-    hass.services.async_call = AsyncMock()
-    hass.states = MagicMock()
-    hass.async_create_task = MagicMock(
-        side_effect=lambda coro, name=None: (
-            coro.close() if hasattr(coro, "close") else None
-        )
-    )
-    return hass
-
-
-@pytest.fixture
-def coordinator(mock_hass_with_services, mock_entry):
-    return LocalShiftCoordinator(mock_hass_with_services, mock_entry)
-
-
 class _Powerwall:
     """Stands in for PowerwallServiceClient + TransitionValidator."""
 
