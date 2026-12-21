@@ -833,14 +833,304 @@
         "pv_estimate90": 0.0
       }
     ],
-    "solcast_tomorrow": [],
+    "solcast_tomorrow": [
+      {
+        "period_start": "2026-08-26T00:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T00:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T01:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T01:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T02:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T02:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T03:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T03:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T04:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T04:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T05:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T05:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T06:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T06:30:00+10:00",
+        "pv_estimate": 0.1498,
+        "pv_estimate10": 0.1498,
+        "pv_estimate90": 0.1498
+      },
+      {
+        "period_start": "2026-08-26T07:00:00+10:00",
+        "pv_estimate": 0.3843,
+        "pv_estimate10": 0.3843,
+        "pv_estimate90": 0.3843
+      },
+      {
+        "period_start": "2026-08-26T07:30:00+10:00",
+        "pv_estimate": 0.5889,
+        "pv_estimate10": 0.5889,
+        "pv_estimate90": 0.5889
+      },
+      {
+        "period_start": "2026-08-26T08:00:00+10:00",
+        "pv_estimate": 1.326,
+        "pv_estimate10": 1.326,
+        "pv_estimate90": 1.326
+      },
+      {
+        "period_start": "2026-08-26T08:30:00+10:00",
+        "pv_estimate": 0.895,
+        "pv_estimate10": 0.895,
+        "pv_estimate90": 0.895
+      },
+      {
+        "period_start": "2026-08-26T09:00:00+10:00",
+        "pv_estimate": 1.018,
+        "pv_estimate10": 1.018,
+        "pv_estimate90": 1.018
+      },
+      {
+        "period_start": "2026-08-26T09:30:00+10:00",
+        "pv_estimate": 1.1824,
+        "pv_estimate10": 1.1824,
+        "pv_estimate90": 1.1824
+      },
+      {
+        "period_start": "2026-08-26T10:00:00+10:00",
+        "pv_estimate": 2.2019,
+        "pv_estimate10": 2.2019,
+        "pv_estimate90": 2.2019
+      },
+      {
+        "period_start": "2026-08-26T10:30:00+10:00",
+        "pv_estimate": 0.5492,
+        "pv_estimate10": 0.5492,
+        "pv_estimate90": 0.5492
+      },
+      {
+        "period_start": "2026-08-26T11:00:00+10:00",
+        "pv_estimate": 0.6515,
+        "pv_estimate10": 0.6515,
+        "pv_estimate90": 0.6515
+      },
+      {
+        "period_start": "2026-08-26T11:30:00+10:00",
+        "pv_estimate": 1.2743,
+        "pv_estimate10": 1.2743,
+        "pv_estimate90": 1.2743
+      },
+      {
+        "period_start": "2026-08-26T12:00:00+10:00",
+        "pv_estimate": 0.583,
+        "pv_estimate10": 0.583,
+        "pv_estimate90": 0.583
+      },
+      {
+        "period_start": "2026-08-26T12:30:00+10:00",
+        "pv_estimate": 0.4274,
+        "pv_estimate10": 0.4274,
+        "pv_estimate90": 0.4274
+      },
+      {
+        "period_start": "2026-08-26T13:00:00+10:00",
+        "pv_estimate": 0.4643,
+        "pv_estimate10": 0.4643,
+        "pv_estimate90": 0.4643
+      },
+      {
+        "period_start": "2026-08-26T13:30:00+10:00",
+        "pv_estimate": 0.4362,
+        "pv_estimate10": 0.4362,
+        "pv_estimate90": 0.4362
+      },
+      {
+        "period_start": "2026-08-26T14:00:00+10:00",
+        "pv_estimate": 0.3619,
+        "pv_estimate10": 0.3619,
+        "pv_estimate90": 0.3619
+      },
+      {
+        "period_start": "2026-08-26T14:30:00+10:00",
+        "pv_estimate": 0.362,
+        "pv_estimate10": 0.362,
+        "pv_estimate90": 0.362
+      },
+      {
+        "period_start": "2026-08-26T15:00:00+10:00",
+        "pv_estimate": 0.2818,
+        "pv_estimate10": 0.2818,
+        "pv_estimate90": 0.2818
+      },
+      {
+        "period_start": "2026-08-26T15:30:00+10:00",
+        "pv_estimate": 0.2348,
+        "pv_estimate10": 0.2348,
+        "pv_estimate90": 0.2348
+      },
+      {
+        "period_start": "2026-08-26T16:00:00+10:00",
+        "pv_estimate": 0.1011,
+        "pv_estimate10": 0.1011,
+        "pv_estimate90": 0.1011
+      },
+      {
+        "period_start": "2026-08-26T16:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T17:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T17:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T18:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T18:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T19:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T19:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T20:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T20:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T21:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T21:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T22:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T22:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T23:00:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      },
+      {
+        "period_start": "2026-08-26T23:30:00+10:00",
+        "pv_estimate": 0.0,
+        "pv_estimate10": 0.0,
+        "pv_estimate90": 0.0
+      }
+    ],
     "solar_source": "measured",
     "solar_measured_kwh": 6.74,
     "solcast_forecast_kwh": 13.7461,
     "load_power_kw": 0.694,
     "solar_power_kw": 1.298,
     "battery_power_kw": -4.999,
-    "grid_power_kw": 4.395
+    "grid_power_kw": 4.395,
+    "solar_tomorrow_source": "own-day-shifted"
   },
   "config_overrides": {
     "battery_target": 95,

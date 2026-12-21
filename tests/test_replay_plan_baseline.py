@@ -694,3 +694,46 @@ class TestTheBaselineReportsTheBillAndTheEndingBattery:
         assert any(
             line.startswith("[strict] horizon_end_soc_kwh:") for line in differences
         )
+
+
+class TestEveryRealDayReplaysATomorrowWithSun:
+    """#1302: an empty tomorrow makes afternoon plans buy energy live never would."""
+
+    def _capture(self, tmp_path, source, tomorrow, hour="15:05:40"):
+        path = tmp_path / "day.json"
+        path.write_text(
+            json.dumps({
+                "input": {
+                    "test_time": f"2026-10-06T{hour}+11:00",
+                    "solar_source": source,
+                    "solcast_tomorrow": tomorrow,
+                }
+            })
+        )
+        return path
+
+    def test_every_tracked_real_day_carries_a_tomorrow(self):
+        gaps = rpb.tomorrow_gaps(rpb.tracked_captures())
+        assert not gaps, "real-day captures with no solcast_tomorrow: " + ", ".join(
+            p.name for p in gaps
+        )
+
+    def test_an_afternoon_capture_with_an_empty_tomorrow_is_caught(self, tmp_path):
+        capture = self._capture(tmp_path, "measured", [])
+        assert rpb.tomorrow_gaps([capture]) == [capture]
+
+    def test_a_capture_with_a_tomorrow_passes(self, tmp_path):
+        capture = self._capture(tmp_path, "measured", [{"pv_estimate": 1.0}])
+        assert rpb.tomorrow_gaps([capture]) == []
+
+    def test_a_hand_written_scenario_chooses_its_own_tomorrow(self, tmp_path):
+        assert rpb.tomorrow_gaps([self._capture(tmp_path, None, [])]) == []
+
+    def test_the_check_fails_the_run_on_a_gap(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.setattr(rpb, "_rel", str)
+        monkeypatch.setattr(rpb, "build", lambda path: {})
+        monkeypatch.setattr(rpb, "_report_coverage", lambda *a, **k: 0)
+        monkeypatch.setattr(rpb, "baseline_path", lambda path: tmp_path / "none.json")
+        capture = self._capture(tmp_path, "measured", [])
+        assert rpb._check([capture], [], False, False) == 1
+        assert "NO SUN TOMORROW" in capsys.readouterr().out

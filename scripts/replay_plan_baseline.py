@@ -1360,10 +1360,35 @@ def _write(captures: list[Path], stale: list[Path], everything: bool) -> int:
     return _report_coverage(documents, enforce=everything)
 
 
+def tomorrow_gaps(captures: list[Path]) -> list[Path]:
+    """Real-day captures that replay a tomorrow with no sun (#1302).
+
+    A real day's input carries ``solar_source: "measured"``. One taken in the
+    afternoon spends most of its horizon in tomorrow, and live always has
+    tomorrow's forecast then; an empty ``solcast_tomorrow`` makes the planner
+    buy overnight energy it would never buy live, and every plan that depends
+    on tomorrow's sun is then held still against a sunless day. Hand-written
+    scenarios choose their own tomorrow and are not checked.
+    """
+    gaps = []
+    for capture in captures:
+        data = json.loads(capture.read_text()).get("input", {})
+        if data.get("solar_source") == "measured" and not data.get("solcast_tomorrow"):
+            gaps.append(capture)
+    return gaps
+
+
 def _check(
     captures: list[Path], stale: list[Path], full_diff: bool, everything: bool
 ) -> int:
     failed = 0
+    for capture in tomorrow_gaps(captures):
+        failed += 1
+        print(
+            f"NO SUN TOMORROW  {_rel(capture)}: a real day with an empty "
+            "solcast_tomorrow; run scripts/export_replay_days.py "
+            "--backfill-tomorrow on its folder"
+        )
     documents = []
     for capture in captures:
         document = build(capture)
