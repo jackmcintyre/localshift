@@ -717,9 +717,10 @@ def compute_max_feasible_terminal_soc(
                 * 100.0
             )
             if net_kwh > 0:
-                # Solar surplus stacks on top of the grid charge, exactly as
-                # ``_charge_grid_with_solar`` does (uncapped by solar_charge_rate_kw —
-                # that cap governs the solar-only path, not a grid-charge slot).
+                # Solar surplus stacks on top of the grid charge. This is an upper
+                # bound: ``_charge_grid_with_solar`` caps the solar share at
+                # solar_charge_rate_kw (#1293), which this feasibility bound
+                # deliberately does not.
                 soc += (
                     net_kwh
                     * config.charge_efficiency

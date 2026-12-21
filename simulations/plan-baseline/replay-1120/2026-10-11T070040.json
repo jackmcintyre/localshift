@@ -381,7 +381,7 @@
    ]
   },
   "live_like": {
-   "cash_cost": -0.095767,
+   "cash_cost": -0.093198,
    "commanded_mode": "self_consumption",
    "coverage": {
     "confidence_ceiling_today": 0.519482,
@@ -437,15 +437,14 @@
     "can_solar_reach_target": true,
     "error_message": null,
     "planner_version": "dp_v1",
-    "projected_export_kwh": 4.321,
+    "projected_export_kwh": 4.488,
     "projected_import_kwh": 0.0,
-    "projected_net_cost": -0.0958,
+    "projected_net_cost": -0.0932,
     "reason_code_histogram": {
      "IDLE": 22,
      "SOC_CEILING_CONSTRAINT": 8,
      "SOC_FLOOR_CONSTRAINT": 6,
-     "SOLAR_SURPLUS_CAPTURE": 17,
-     "TARGET_SHORTFALL_RISK": 1
+     "SOLAR_SURPLUS_CAPTURE": 18
     },
     "states_explored": 4366,
     "success": true,
@@ -496,15 +495,14 @@
     "planner_version": "dp_v1",
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 298.0,
-    "projected_export_kwh": 4.321,
+    "projected_export_kwh": 4.488,
     "projected_import_kwh": 0.0,
-    "projected_net_cost": -0.0958,
+    "projected_net_cost": -0.0932,
     "reason_code_histogram": {
      "IDLE": 22,
      "SOC_CEILING_CONSTRAINT": 8,
      "SOC_FLOOR_CONSTRAINT": 6,
-     "SOLAR_SURPLUS_CAPTURE": 17,
-     "TARGET_SHORTFALL_RISK": 1
+     "SOLAR_SURPLUS_CAPTURE": 18
     },
     "slot0_price": {
      "buy": 0.1885,
@@ -563,7 +561,7 @@
     ["2026-10-11T12:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 79.51, 0.0, 0.0, 1.535, 0.478, 0.0635, -0.0124, 10.0],
     ["2026-10-11T12:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 86.75, 0.0, 0.0, 1.54, 0.478, 0.06, -0.0155, 10.0],
     ["2026-10-11T13:00:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 94.03, 0.0, 0.0, 1.523, 0.454, 0.0587, -0.0167, 10.0],
-    ["2026-10-11T13:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 100.0, 0.0, 0.0, 1.496, 0.454, 0.0601, -0.0154, 10.0],
+    ["2026-10-11T13:30:00+11:00", 30, "hold", "SOLAR_SURPLUS_CAPTURE", 100.0, 0.0, 0.1668, 1.496, 0.454, 0.0601, -0.0154, 10.0],
     ["2026-10-11T14:00:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 1.0054, 1.428, 0.423, 0.0651, -0.0108, 10.0],
     ["2026-10-11T14:30:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.9294, 1.352, 0.423, 0.0713, -0.0052, 10.0],
     ["2026-10-11T15:00:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.8409, 1.254, 0.413, 0.0831, 0.0179, 32.8],

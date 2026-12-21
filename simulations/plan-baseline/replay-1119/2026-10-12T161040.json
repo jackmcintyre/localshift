@@ -4,7 +4,7 @@
  "decision_columns": ["timestamp_iso", "slot_interval_minutes", "action", "reason_code", "predicted_soc_pct", "grid_import_kwh", "grid_export_kwh", "solar_kwh", "consumption_kwh", "buy_price", "sell_price", "export_floor_pct"],
  "arms": {
   "captured": {
-   "cash_cost": -17.30776,
+   "cash_cost": -17.286696,
    "commanded_mode": "self_consumption",
    "data": {
     "boost_charge_active": false,
@@ -36,13 +36,12 @@
     "can_solar_reach_target": false,
     "error_message": null,
     "planner_version": "dp_v1",
-    "projected_export_kwh": 11.281,
-    "projected_import_kwh": 21.298,
-    "projected_net_cost": -16.9926,
+    "projected_export_kwh": 11.408,
+    "projected_import_kwh": 21.553,
+    "projected_net_cost": -16.9715,
     "reason_code_histogram": {
      "HIGH_SELL_PRICE_EXPORT": 9,
-     "IDLE": 1,
-     "SOC_FLOOR_CONSTRAINT": 29,
+     "SOC_FLOOR_CONSTRAINT": 30,
      "SOLAR_SURPLUS_CAPTURE": 11,
      "TARGET_SHORTFALL_RISK": 6
     },
@@ -94,13 +93,12 @@
     "planner_version": "dp_v1",
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 1323.0,
-    "projected_export_kwh": 11.281,
-    "projected_import_kwh": 21.298,
-    "projected_net_cost": -16.9926,
+    "projected_export_kwh": 11.408,
+    "projected_import_kwh": 21.553,
+    "projected_net_cost": -16.9715,
     "reason_code_histogram": {
      "HIGH_SELL_PRICE_EXPORT": 9,
-     "IDLE": 1,
-     "SOC_FLOOR_CONSTRAINT": 29,
+     "SOC_FLOOR_CONSTRAINT": 30,
      "SOLAR_SURPLUS_CAPTURE": 11,
      "TARGET_SHORTFALL_RISK": 6
     },
@@ -155,8 +153,8 @@
     ["2026-10-12T19:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 18.96, 0.0, 0.1277, 0.0, 0.256, 2.6342, 2.3755, 19.0],
     ["2026-10-12T19:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 15.98, 0.0, 0.1277, 0.0, 0.256, 1.6813, 1.5092, 16.0],
     ["2026-10-12T20:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 12.99, 0.0, 0.1277, 0.0, 0.256, 0.7121, 0.6282, 13.0],
-    ["2026-10-12T20:30:00+11:00", 30, "hold", "IDLE", 11.0, 0.0, 0.0, 0.0, 0.256, 0.2545, 0.2122, 10.0],
-    ["2026-10-12T21:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 10.0, 0.0, 0.0, 0.0, 0.256, 0.1885, 0.1136, 10.0],
+    ["2026-10-12T20:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 10.0, 0.0, 0.1277, 0.0, 0.256, 0.2545, 0.2122, 10.0],
+    ["2026-10-12T21:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.2555, 0.0, 0.0, 0.256, 0.1885, 0.1136, 10.0],
     ["2026-10-12T21:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.2555, 0.0, 0.0, 0.256, 0.1821, 0.1079, 10.0],
     ["2026-10-12T22:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.2555, 0.0, 0.0, 0.256, 0.18, 0.1059, 10.0],
     ["2026-10-12T22:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.2555, 0.0, 0.0, 0.256, 0.183, 0.1087, 10.0],
@@ -388,7 +386,7 @@
    ]
   },
   "live_like": {
-   "cash_cost": -10.732225,
+   "cash_cost": -10.697824,
    "commanded_mode": "self_consumption",
    "coverage": {
     "confidence_ceiling_today": 0.424461,
@@ -445,11 +443,11 @@
     "error_message": null,
     "planner_version": "dp_v1",
     "projected_export_kwh": 9.285,
-    "projected_import_kwh": 21.025,
-    "projected_net_cost": -10.4767,
+    "projected_import_kwh": 21.208,
+    "projected_net_cost": -10.4423,
     "reason_code_histogram": {
-     "HIGH_SELL_PRICE_EXPORT": 8,
-     "IDLE": 3,
+     "HIGH_SELL_PRICE_EXPORT": 7,
+     "IDLE": 4,
      "SOC_FLOOR_CONSTRAINT": 29,
      "SOLAR_SURPLUS_CAPTURE": 10,
      "TARGET_SHORTFALL_RISK": 6
@@ -503,11 +501,11 @@
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 1299.0,
     "projected_export_kwh": 9.285,
-    "projected_import_kwh": 21.025,
-    "projected_net_cost": -10.4767,
+    "projected_import_kwh": 21.208,
+    "projected_net_cost": -10.4423,
     "reason_code_histogram": {
-     "HIGH_SELL_PRICE_EXPORT": 8,
-     "IDLE": 3,
+     "HIGH_SELL_PRICE_EXPORT": 7,
+     "IDLE": 4,
      "SOC_FLOOR_CONSTRAINT": 29,
      "SOLAR_SURPLUS_CAPTURE": 10,
      "TARGET_SHORTFALL_RISK": 6
@@ -564,7 +562,7 @@
     ["2026-10-12T19:30:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 22.78, 0.0, 0.257, 0.0, 0.514, 1.6813, 1.5092, 22.8],
     ["2026-10-12T20:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 16.47, 0.0, 0.27, 0.0, 0.54, 0.7121, 0.6282, 16.5],
     ["2026-10-12T20:30:00+11:00", 30, "hold", "IDLE", 12.16, 0.0, 0.0, 0.0, 0.553, 0.2545, 0.2122, 10.0],
-    ["2026-10-12T21:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 10.0, 0.0, 0.0, 0.0, 0.459, 0.1885, 0.1136, 10.0],
+    ["2026-10-12T21:00:00+11:00", 30, "hold", "IDLE", 10.0, 0.1825, 0.0, 0.0, 0.459, 0.1885, 0.1136, 10.0],
     ["2026-10-12T21:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.412, 0.0, 0.0, 0.412, 0.1821, 0.1079, 10.0],
     ["2026-10-12T22:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.3217, 0.0, 0.0, 0.322, 0.18, 0.1059, 10.0],
     ["2026-10-12T22:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.2765, 0.0, 0.0, 0.277, 0.183, 0.1087, 10.0],
