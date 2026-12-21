@@ -144,7 +144,7 @@ class TestFeasibleActions:
             is_demand_window_slot=False,
         )
 
-        actions = feasible_actions(90.0, slot, config)  # below the 95% target
+        actions = feasible_actions(80.0, slot, config)  # below the 95% target
         assert PlannerAction.CHARGE_GRID_NORMAL in actions
 
     def test_arbitrage_charges_above_target(self):

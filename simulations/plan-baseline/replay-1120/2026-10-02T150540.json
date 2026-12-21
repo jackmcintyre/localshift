@@ -394,8 +394,8 @@
    ]
   },
   "live_like": {
-   "cash_cost": 0.165945,
-   "commanded_mode": "grid_charging",
+   "cash_cost": 0.15729,
+   "commanded_mode": "self_consumption",
    "coverage": {
     "confidence_ceiling_today": 0.568332,
     "confidence_ceiling_tomorrow": 0.568332,
@@ -425,10 +425,10 @@
     "forecast_horizon_hours": 23.92,
     "negative_fit_window_open": false,
     "optimizer_apply_plan": {
-     "action": "charge_grid_normal",
-     "battery_mode": "grid_charging",
-     "reason": "optimizer_charge_grid_normal",
-     "target_soc": 100.0
+     "action": "hold",
+     "battery_mode": "self_consumption",
+     "reason": "optimizer_self_consumption",
+     "target_soc": null
     },
     "optimizer_last_apply_status": "ready_to_apply",
     "optimizer_precharge_backstop_active": false,
@@ -442,7 +442,7 @@
     "apply_status": "ready_to_apply",
     "commanded_mode": "self_consumption",
     "mode_source": "optimizer",
-    "plan_mode_pending": "grid_charging",
+    "plan_mode_pending": null,
     "precharge_backstop_active": false
    },
    "optimizer_result_present": true,
@@ -450,22 +450,22 @@
     "can_solar_reach_target": true,
     "error_message": null,
     "planner_version": "dp_v1",
-    "projected_export_kwh": 0.547,
-    "projected_import_kwh": 1.732,
-    "projected_net_cost": 0.1659,
+    "projected_export_kwh": 0.465,
+    "projected_import_kwh": 1.65,
+    "projected_net_cost": 0.1573,
     "reason_code_histogram": {
      "IDLE": 26,
-     "SOC_CEILING_CONSTRAINT": 12,
+     "SOC_CEILING_CONSTRAINT": 11,
      "SOLAR_OPPORTUNITY_WAIT": 8,
-     "SOLAR_SURPLUS_CAPTURE": 9,
-     "TARGET_SHORTFALL_RISK": 2
+     "SOLAR_SURPLUS_CAPTURE": 11,
+     "TARGET_SHORTFALL_RISK": 1
     },
-    "states_explored": 7608,
+    "states_explored": 7604,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 57
    },
-   "slot0_action": "charge_grid_normal",
+   "slot0_action": "hold",
    "summary": {
     "accuracy_discount_factor": 0.76,
     "dw_entry_actual_at": null,
@@ -508,15 +508,15 @@
     "planner_version": "dp_v1",
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 39.0,
-    "projected_export_kwh": 0.547,
-    "projected_import_kwh": 1.732,
-    "projected_net_cost": 0.1659,
+    "projected_export_kwh": 0.465,
+    "projected_import_kwh": 1.65,
+    "projected_net_cost": 0.1573,
     "reason_code_histogram": {
      "IDLE": 26,
-     "SOC_CEILING_CONSTRAINT": 12,
+     "SOC_CEILING_CONSTRAINT": 11,
      "SOLAR_OPPORTUNITY_WAIT": 8,
-     "SOLAR_SURPLUS_CAPTURE": 9,
-     "TARGET_SHORTFALL_RISK": 2
+     "SOLAR_SURPLUS_CAPTURE": 11,
+     "TARGET_SHORTFALL_RISK": 1
     },
     "slot0_price": {
      "buy": 0.1761,
@@ -552,9 +552,9 @@
    },
    "swallowed_failures": [],
    "decisions": [
-    ["2026-10-02T14:05:00+10:00", 5, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 99.76, 0.0824, 0.0, 0.181, 0.078, 0.1761, 0.09, 10.0],
-    ["2026-10-02T14:10:00+10:00", 5, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.0686, 0.181, 0.078, 0.1558, 0.0712, 10.0],
-    ["2026-10-02T14:15:00+10:00", 5, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.1031, 0.181, 0.078, 0.1541, 0.0704, 10.0],
+    ["2026-10-02T14:05:00+10:00", 5, "hold", "SOLAR_SURPLUS_CAPTURE", 99.2, 0.0, 0.0, 0.181, 0.078, 0.1761, 0.09, 10.0],
+    ["2026-10-02T14:10:00+10:00", 5, "hold", "SOLAR_SURPLUS_CAPTURE", 99.91, 0.0, 0.0, 0.181, 0.078, 0.1558, 0.0712, 10.0],
+    ["2026-10-02T14:15:00+10:00", 5, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.0893, 0.181, 0.078, 0.1541, 0.0704, 10.0],
     ["2026-10-02T14:20:00+10:00", 5, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.1031, 0.181, 0.078, 0.1561, 0.0707, 10.0],
     ["2026-10-02T14:25:00+10:00", 5, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.1031, 0.181, 0.078, 0.1534, 0.0699, 10.0],
     ["2026-10-02T14:30:00+10:00", 5, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 0.0123, 0.09, 0.078, 0.155, 0.0698, 10.0],

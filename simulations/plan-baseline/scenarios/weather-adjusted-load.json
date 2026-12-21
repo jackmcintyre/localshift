@@ -433,7 +433,7 @@
      "SOC_FLOOR_CONSTRAINT": 19,
      "SOLAR_SURPLUS_CAPTURE": 8
     },
-    "states_explored": 4948,
+    "states_explored": 4944,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 48
