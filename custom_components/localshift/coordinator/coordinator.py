@@ -1044,7 +1044,7 @@ class LocalShiftCoordinator:
             _LOGGER.error("Battery controller not available")
             return False
 
-        dry_run = self.get_switch_state("dry_run")
+        dry_run = False
         success = False
 
         # Issue #1160: mark the write in flight, as automated transitions do,
@@ -1057,6 +1057,9 @@ class LocalShiftCoordinator:
             else nullcontext()
         )
         async with in_flight:
+            # Issue #1320: read Dry Run once the write may start, after any wait
+            # for the recipe in flight, so turning it on during the wait holds.
+            dry_run = self.get_switch_state("dry_run")
             if mode == BatteryMode.SELF_CONSUMPTION:
                 success = await self._battery_controller.set_self_consumption(
                     self.data, dry_run

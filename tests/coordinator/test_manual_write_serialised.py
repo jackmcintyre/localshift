@@ -319,14 +319,21 @@ async def test_dry_run_writes_nothing_to_the_battery(path) -> None:
     assert powerwall.hw["backup_reserve"] == 10
 
 
-async def test_dry_run_failed_pick_rollback_writes_nothing() -> None:
-    """The #1366 undo restores options only; it never writes the battery."""
+async def test_dry_run_turned_on_while_a_pick_waits_writes_nothing() -> None:
+    """The pick reads Dry Run after the wait for the recipe in flight."""
     coordinator, _machine, powerwall, select, _switch, _n = _rig(
         BatteryMode.GRID_CHARGING
     )
+    powerwall.hold_reserve_100 = asyncio.Event()
+    automated = asyncio.create_task(coordinator._evaluate_state_machine())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    pick = asyncio.create_task(select.async_select_option("self_consumption"))
+    await asyncio.sleep(0)
+    writes_before = list(powerwall.writes)
     coordinator.set_switch_state(SWITCH_DRY_RUN, True)
-    coordinator.async_set_battery_mode = AsyncMock(return_value=False)
+    powerwall.hold_reserve_100.set()
+    await pick
+    await automated
 
-    await select.async_select_option("grid_charging")
-
-    assert powerwall.writes == []
+    assert powerwall.writes == writes_before  # nothing written after Dry Run on
