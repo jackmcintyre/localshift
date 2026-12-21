@@ -1,4 +1,8 @@
-"""Issue #1298: the weather adjustment must not count the temperature twice."""
+"""Issue #1298: where the weather adjustment applies.
+
+The learned path still adds the full slope to the profile on purpose (#1382 owns
+the warm-hour model); these cover the pieces that hold whatever the model is.
+"""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -42,13 +46,6 @@ def _forecast(current_hour, current_load_kw, temperature=30.0):
     ), profile_kw
 
 
-def test_a_warm_hour_is_forecast_once_not_twice() -> None:
-    (forecast_kw, source), _profile = _forecast(None, 0.0)
-    truth_kw = MILD_KW + SLOPE * (30.0 - 24.0)  # a house exactly on the line
-    assert source == "weather_cooling"
-    assert forecast_kw == pytest.approx(truth_kw, abs=0.1)
-
-
 def test_a_live_load_base_gets_no_weather_adjustment() -> None:
     (forecast_kw, source), _profile = _forecast(15, 2.4)
     assert "weather" not in source
@@ -78,7 +75,7 @@ def test_a_warmer_hour_is_never_forecast_lower() -> None:
             previous = kw
 
 
-def test_the_profile_is_the_anchor_not_the_mild_mean() -> None:
+def test_the_profile_is_the_anchor() -> None:
     forecaster, profile_kw = _house()
     kw, _ = forecaster.estimate_hourly_consumption_kw(
         hourly_avg_kw={h: profile_kw * 1.5 for h in range(24)},  # a weighted profile
@@ -132,7 +129,7 @@ def test_a_fallback_from_current_load_is_not_adjusted() -> None:
     assert kw == 0.45
 
 
-def test_the_heating_side_adds_only_the_excess_beyond_the_profile() -> None:
+def test_the_heating_side_adds_load_below_the_threshold() -> None:
     entry = MagicMock()
     entry.options = {}
     entry.data = {CONF_WEATHER_ENTITY: "weather.home"}

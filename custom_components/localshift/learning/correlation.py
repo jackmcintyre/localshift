@@ -200,17 +200,6 @@ def _fit_zone_regression(
     return slope, r_squared
 
 
-def _excess_delta(stats: ZoneStats, total_n: int, temp_delta: float) -> float:
-    """Degrees beyond the average excess the weighted profile already holds.
-
-    The profile is a mean over every sample, so it carries
-    ``slope * stats.sum_x / total_n`` of this zone's excess already (#1298).
-    Never negative, so a warmer hour is never forecast below a milder one.
-    """
-    already = stats.sum_x / total_n if total_n > 0 else 0.0
-    return max(0.0, temp_delta - already)
-
-
 @dataclass
 class WeatherCorrelationData:
     """Complete weather correlation data structure for storage.
@@ -518,17 +507,9 @@ class WeatherCorrelation:
         if aggregated is None:
             return base_load_kw, "no_coefficients"
 
-        # Issue #1298: the slope is fitted as load above the mild-day mean, and
-        # ``base_load_kw`` (the weighted profile) already holds the average
-        # temperature excess of the days it was built from. Adding the full
-        # slope * delta counted that average twice; swapping to the unweighted
-        # mild-day mean dropped the recency and day-of-week weighting and let a
-        # warmer hour forecast LOWER. So anchor on the profile and add only the
-        # excess beyond the average one: slope * (delta - mean delta in the
-        # history), never below zero, so the forecast never falls as the
-        # temperature rises. The mild-day mean is only the regression's base.
-        base_load = self._average_mild_load(aggregated.mild) or base_load_kw
-        total_n = aggregated.mild.n + aggregated.cooling.n + aggregated.heating.n
+        base_load = self._average_mild_load(aggregated.mild)
+        if base_load <= 0:
+            base_load = base_load_kw
 
         cooling_threshold = self._data.cooling_threshold
         heating_threshold = self._data.heating_threshold
@@ -541,8 +522,7 @@ class WeatherCorrelation:
             slope = min(max(slope, 0.0), MAX_SLOPE_KW_PER_DEGREE)
             if aggregated.cooling.n < MIN_SAMPLES_PER_ZONE or r_squared < MIN_R_SQUARED:
                 return base_load_kw, "low_confidence"
-            excess = _excess_delta(aggregated.cooling, total_n, temp_delta)
-            predicted_load = base_load_kw + slope * excess
+            predicted_load = base_load_kw + slope * temp_delta
             cap = max(base_load_kw, 0.1) * MAX_LOAD_MULTIPLIER
             predicted_load = min(predicted_load, cap)
             return max(0.0, predicted_load), "weather_cooling"
@@ -555,8 +535,7 @@ class WeatherCorrelation:
             slope = min(max(slope, 0.0), MAX_SLOPE_KW_PER_DEGREE)
             if aggregated.heating.n < MIN_SAMPLES_PER_ZONE or r_squared < MIN_R_SQUARED:
                 return base_load_kw, "low_confidence"
-            excess = _excess_delta(aggregated.heating, total_n, temp_delta)
-            predicted_load = base_load_kw + slope * excess
+            predicted_load = base_load_kw + slope * temp_delta
             cap = max(base_load_kw, 0.1) * MAX_LOAD_MULTIPLIER
             predicted_load = min(predicted_load, cap)
             return max(0.0, predicted_load), "weather_heating"
