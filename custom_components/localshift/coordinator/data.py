@@ -588,6 +588,15 @@ class CoordinatorData:
     """Issue #1282: Tesla's midday charge hold is recognised (SOC below target,
     battery idle, exporting over 1 kW for 15 minutes or more)."""
 
+    tesla_hold_branch: str | None = None
+    """Issue #1282: the branch the hold handling took this cycle (wait, nudge,
+    backstop, blind, spent, not_permitted, margin_off, no_hold). None until a
+    hold cycle has run."""
+
+    tesla_hold_slack_min: float | None = None
+    """Issue #1282: ``solar_topup_slack_min`` as the hold handling read it; None
+    when solar alone is not known to reach target."""
+
     debug_plan_mode_pending: str | None = None
     """When the decision is frozen, the mode the plan would have selected
     ("plan wants X, decision held at Y"). None when no decision is pending."""
