@@ -117,6 +117,7 @@ diff, which is then the reviewable statement of what changed.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
@@ -128,7 +129,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -309,6 +310,9 @@ COVERAGE_FLOORS: dict[str, int] = {
     "weekday_captures": 20,
     "weekend_captures": 10,
     "no_grant_modes_held": 1,
+    "captures_with_weather_adjustment": 1,
+    "slots_with_weather_adjustment": 20,
+    "slots_with_heating_adjustment": 8,
 }
 
 # Options every replay starts from, before the capture's own overrides.
@@ -824,6 +828,73 @@ def _coverage(
     }
 
 
+def _zone_stored(points: list[tuple[float, float]]) -> dict[str, float]:
+    """A zone's sufficient statistics, as the correlation store persists them."""
+    return {
+        "n": len(points),
+        "sum_x": sum(x for x, _ in points),
+        "sum_y": sum(y for _, y in points),
+        "sum_xx": sum(x * x for x, _ in points),
+        "sum_xy": sum(x * y for x, y in points),
+        "sum_yy": sum(y * y for _, y in points),
+    }
+
+
+def _seed_weather(
+    engine: ComputationEngine, data: CoordinatorData, weather: dict[str, Any]
+) -> None:
+    """Give the live-like arm a temperature forecast and a learned correlation.
+
+    A scenario opts in with a ``weather_adjustment`` block: ``temperature_c``
+    (the forecast, the same for every hour), ``mild_kw`` and
+    ``slope_kw_per_c`` (a house whose load sits exactly on that line), and
+    optionally a cold spell: ``cold_hours`` (hours of the day at
+    ``cold_temperature_c``) and ``heating_slope_kw_per_c``, so the heating
+    zone is learned and used too. The numbers are synthetic. The correlation comes up the way it does at start:
+    ``async_initialize_weather_correlation`` loading a stored record. Without
+    the block nothing changes, so the captures that carry none replay as
+    before (#1303).
+    """
+    mild_kw = float(weather["mild_kw"])
+    slope = float(weather["slope_kw_per_c"])
+    cold_hours = set(weather.get("cold_hours", ()))
+    cold_c = float(weather.get("cold_temperature_c", 8.0))
+    data.weather_temperature_forecast = {
+        hour: cold_c if hour in cold_hours else float(weather["temperature_c"])
+        for hour in range(24)
+    }
+    heating_slope = float(weather.get("heating_slope_kw_per_c", 0.0))
+    heating_points = (
+        [(x, mild_kw + heating_slope * x) for x in (2.0, 4.0, 6.0, 8.0, 10.0) * 8]
+        if heating_slope
+        else []
+    )
+    hour_stats = {
+        "mild": _zone_stored([(0.0, mild_kw)] * 40),
+        "heating": _zone_stored(heating_points),
+        "cooling": _zone_stored([
+            (x, mild_kw + slope * x) for x in (2.0, 4.0, 6.0, 8.0, 10.0) * 8
+        ]),
+    }
+    stored = {
+        "version": 2,
+        "weather_entity_id": "weather.synthetic",
+        "cooling_threshold": 24.0,
+        "heating_threshold": 18.0,
+        "daily_regression_stats": {
+            str(hour): [{"date_key": "synthetic", "data": hour_stats}]
+            for hour in range(24)
+        },
+    }
+    with patch("custom_components.localshift.learning.correlation.Store") as store:
+        fake_store = MagicMock()
+        fake_store.async_load = AsyncMock(return_value=stored)
+        fake_store.async_save = AsyncMock()
+        # The class is subscripted (``Store[dict[...]](...)``) before it is called.
+        store.__getitem__.return_value = lambda *_args, **_kwargs: fake_store
+        asyncio.run(engine.async_initialize_weather_correlation())
+
+
 def _evaluate_without_grant(
     engine: ComputationEngine, data: CoordinatorData, start_mode: BatteryMode | None
 ) -> dict[str, Any]:
@@ -889,6 +960,8 @@ def replay(scenario: dict[str, Any], arm: str) -> dict[str, Any]:
         bias = _count_bias_corrections(tracker)
         engine.set_solar_accuracy_tracker(tracker)
         data.weather_condition = _weather_on(today)
+        if "weather_adjustment" in scenario:
+            _seed_weather(engine, data, scenario["weather_adjustment"])
         data.solcast_analysis_today = _solcast_analysis(
             "solcast_today", data.solcast_today, test_time
         )
@@ -923,6 +996,20 @@ def replay(scenario: dict[str, Any], arm: str) -> dict[str, Any]:
                 extra["coverage"] = _coverage(
                     data, tracker, bias["moved"], profiles, today
                 )
+                if "weather_adjustment" in scenario:
+                    # Only a scenario that opts in carries this, so the records
+                    # of the captures that do not are unchanged (#1303).
+                    counts = data.forecast_consumption_source_counts
+                    extra["coverage"]["weather_adjusted_slots"] = sum(
+                        count
+                        for source, count in counts.items()
+                        if source.startswith("weather_")
+                    )
+                    extra["coverage"]["heating_adjusted_slots"] = sum(
+                        count
+                        for source, count in counts.items()
+                        if source.startswith("weather_heating")
+                    )
                 extra["no_grant"] = _evaluate_without_grant(engine, data, start_mode)
     finally:
         swallow_tripwire.end(hits)
@@ -1189,6 +1276,9 @@ def coverage_totals(documents: list[dict[str, Any]]) -> dict[str, int]:
         "weekday_captures": 0,
         "weekend_captures": 0,
         "no_grant_modes_held": 0,
+        "captures_with_weather_adjustment": 0,
+        "slots_with_weather_adjustment": 0,
+        "slots_with_heating_adjustment": 0,
     }
     for document in documents:
         record = document["arms"][LIVE_LIKE]
@@ -1210,6 +1300,12 @@ def coverage_totals(documents: list[dict[str, Any]]) -> dict[str, int]:
         totals["load_slots_from_weekend_aggregate"] += load_slots["aggregate_weekend"]
         totals["load_slots_from_combined_profile"] += load_slots["combined"]
         totals["load_slots_on_ceiling"] += coverage["load_slots_on_ceiling"]
+        weather_slots = coverage.get("weather_adjusted_slots", 0)
+        totals["captures_with_weather_adjustment"] += weather_slots > 0
+        totals["slots_with_weather_adjustment"] += weather_slots
+        totals["slots_with_heating_adjustment"] += coverage.get(
+            "heating_adjusted_slots", 0
+        )
         totals["no_grant_modes_held"] += (
             no_grant["commanded_mode"] != record["commanded_mode"]
         )
