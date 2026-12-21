@@ -1,6 +1,7 @@
 """Issue #1369: a hung battery service call is bounded and fails the write."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -28,7 +29,8 @@ def _hung_client() -> tuple[PowerwallServiceClient, MagicMock]:
         await asyncio.Event().wait()
 
     hass.services.async_call = AsyncMock(side_effect=_hang)
-    hass.states.get.return_value = None
+    # present but unreadable: the write goes out and a switch never verifies
+    hass.states.get.return_value = SimpleNamespace(state="unknown")
     return PowerwallServiceClient(hass, lambda key: f"entity.{key}"), hass
 
 
@@ -114,7 +116,7 @@ async def test_grid_charging_retries_stop_once_dry_run_goes_on(monkeypatch) -> N
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     hass = MagicMock()
     hass.services.async_call = AsyncMock()
-    hass.states.get.return_value = None  # never reflects: forces the retry loop
+    hass.states.get.return_value = SimpleNamespace(state="unknown")  # never reflects
     dry = {"on": False}
 
     async def _on_after_first(*_a, **_k) -> None:
