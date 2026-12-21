@@ -85,11 +85,11 @@
     "next_window_required_soc_pct": null,
     "next_window_tail_start_idx": null,
     "next_window_tail_status": "under_target_mode",
-    "parity_completeness_pct": 95.4,
+    "parity_completeness_pct": 100.0,
     "parity_defaulted_fields": {
      "consumption_kwh": 0,
      "price": 0,
-     "solar_kwh": 10
+     "solar_kwh": 0
     },
     "peak_soc_pct": 100.0,
     "planner_version": "dp_v1",
@@ -276,11 +276,11 @@
     "next_window_required_soc_pct": null,
     "next_window_tail_start_idx": null,
     "next_window_tail_status": "gap_too_long",
-    "parity_completeness_pct": 95.4,
+    "parity_completeness_pct": 100.0,
     "parity_defaulted_fields": {
      "consumption_kwh": 0,
      "price": 0,
-     "solar_kwh": 10
+     "solar_kwh": 0
     },
     "peak_soc_pct": 100.0,
     "planner_version": "dp_v1",
@@ -391,7 +391,7 @@
    "commanded_mode": "self_consumption",
    "coverage": {
     "confidence_ceiling_today": 0.496694,
-    "confidence_ceiling_tomorrow": null,
+    "confidence_ceiling_tomorrow": 0.496694,
     "day_type": "weekend",
     "load_slots": {
      "aggregate_weekday": 0,
@@ -492,11 +492,11 @@
     "next_window_required_soc_pct": null,
     "next_window_tail_start_idx": null,
     "next_window_tail_status": "gap_too_long",
-    "parity_completeness_pct": 95.4,
+    "parity_completeness_pct": 100.0,
     "parity_defaulted_fields": {
      "consumption_kwh": 0,
      "price": 0,
-     "solar_kwh": 10
+     "solar_kwh": 0
     },
     "peak_soc_pct": 100.0,
     "planner_version": "dp_v1",

@@ -1360,10 +1360,58 @@ def _write(captures: list[Path], stale: list[Path], everything: bool) -> int:
     return _report_coverage(documents, enforce=everything)
 
 
+def tomorrow_problem(data: dict[str, Any]) -> str | None:
+    """Why a real day's tomorrow cannot stand in for a forecast, else None.
+
+    It must be a whole day (48 half-hours, the first at midnight of the day
+    after the capture) and it must have sun in it.
+    """
+    series = data.get("solcast_tomorrow") or []
+    if not series:
+        return "empty"
+    if len(series) != 48:
+        return f"covers {len(series)} of 48 half-hours"
+    tomorrow = (datetime.fromisoformat(data["test_time"]) + timedelta(days=1)).date()
+    first = datetime.fromisoformat(series[0]["period_start"])
+    if first.date() != tomorrow or (first.hour, first.minute) != (0, 0):
+        return f"starts {series[0]['period_start']}, not midnight on {tomorrow}"
+    if not any(slot.get("pv_estimate") for slot in series):
+        return "all zero"
+    return None
+
+
+def tomorrow_gaps(captures: list[Path]) -> list[tuple[Path, str]]:
+    """Real-day captures that replay a tomorrow with no sun (#1302).
+
+    A real day's input carries ``solar_source: "measured"``. One taken in the
+    afternoon spends most of its horizon in tomorrow, and live always has
+    tomorrow's forecast then; a missing, sunless or partial ``solcast_tomorrow``
+    makes the planner buy overnight energy it would never buy live, and every
+    plan that depends on tomorrow's sun is then held still against a sunless
+    day. Hand-written scenarios choose their own tomorrow and are not checked.
+    """
+    gaps = []
+    for capture in captures:
+        data = json.loads(capture.read_text()).get("input", {})
+        if data.get("solar_source") != "measured":
+            continue
+        problem = tomorrow_problem(data)
+        if problem:
+            gaps.append((capture, problem))
+    return gaps
+
+
 def _check(
     captures: list[Path], stale: list[Path], full_diff: bool, everything: bool
 ) -> int:
     failed = 0
+    for capture, problem in tomorrow_gaps(captures):
+        failed += 1
+        print(
+            f"NO SUN TOMORROW  {_rel(capture)}: a real day whose solcast_tomorrow "
+            f"is unusable ({problem}); run scripts/export_replay_days.py "
+            "--backfill-tomorrow on its folder"
+        )
     documents = []
     for capture in captures:
         document = build(capture)
