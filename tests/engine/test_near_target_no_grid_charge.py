@@ -103,6 +103,19 @@ class TestFeasibleActionsNearTarget:
 
         assert not set(actions) & set(_CHARGE)
 
+    def test_a_free_or_paid_slot_is_not_blocked(self):
+        slots = _slots(price=-0.02)
+        actions = feasible_actions(
+            TARGET - 2.0,
+            slots[0],
+            _config(slots),
+            slot_idx=0,
+            slots=slots,
+            terminal_penalty_idx=ENTRY,
+        )
+
+        assert set(actions) & set(_CHARGE)
+
     def test_arbitrage_mode_is_unchanged(self):
         slots = _slots()
         config = _config(slots)
@@ -146,3 +159,41 @@ class TestPlanNearTarget:
         result = self._plan(soc, load_kwh=3.0)
 
         assert result.decisions[0].action in _CHARGE
+
+
+class TestClosedLoop:
+    """Re-plan every slot and apply only slot 0, as the controller does."""
+
+    def _entry_soc(self, soc: float) -> float:
+        for k in range(ENTRY):
+            full = _slots(load_kwh=0.4)
+            slots = [
+                SlotContext(**{**s.__dict__, "slot_index": j})
+                for j, s in enumerate(full[k:])
+            ]
+            entry = ENTRY - k
+            config = _config(slots)
+            config.max_normal_gain_pct_to_terminal = (
+                compute_max_normal_gain_pct_to_terminal(slots, config, entry)
+            )
+            result = DPPlanner().plan(
+                OptimizerInputs(
+                    cycle_id="1391-loop",
+                    initial_soc_pct=soc,
+                    slots=slots,
+                    config=config,
+                    all_solcast=[],
+                )
+            )
+            soc = result.decisions[0].predicted_soc_pct
+        return soc
+
+    def test_entry_stays_within_the_band_of_the_target(self):
+        """The accepted trade: entry is at least target minus the band, less one slot's drain."""
+        drain_per_slot = (0.4 - 0.3) / 13.5 * 100
+        entry = self._entry_soc(TARGET - 1.0)
+
+        assert entry >= TARGET - NEAR_TARGET_NO_GRID_CHARGE_PCT - drain_per_slot - 0.5
+
+    def test_the_gate_does_not_leave_a_short_battery_uncharged(self):
+        assert self._entry_soc(TARGET - 15.0) >= TARGET - NEAR_TARGET_NO_GRID_CHARGE_PCT
