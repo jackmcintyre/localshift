@@ -1322,17 +1322,20 @@ class TestHealthCheckCloudSyncSuppression:
         service.send_notification.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_failed_correction_does_not_announce_one_applied(
+    async def test_a_failed_correction_sends_a_failed_notice_naming_why(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
-        """#1315: the writes were refused, so nothing was applied: no 'Correction applied'."""
+        """#1315: a failed correction warns, says why, and never says 'applied'."""
         service, _hardware = self._wire(
             state_machine,
             coordinator_data,
             mock_battery_controller,
             BatteryMode.PROACTIVE_EXPORT,
         )
-        coordinator_data.backup_reserve = 20  # a real drift, which would notify
+        coordinator_data.backup_reserve = 20  # a real drift
+        mock_battery_controller.last_write_failure = (
+            "select.op_mode is unavailable, write refused"
+        )
         for setter in (
             "set_self_consumption",
             "set_force_discharge",
@@ -1342,7 +1345,55 @@ class TestHealthCheckCloudSyncSuppression:
 
         await state_machine._perform_health_check(coordinator_data)
 
-        service.send_notification.assert_not_awaited()
+        service.send_notification.assert_awaited_once()
+        title, message = service.send_notification.await_args.args
+        assert "FAILED" in title
+        assert "select.op_mode is unavailable, write refused" in message
+        assert "Correction applied" not in message
+
+    @pytest.mark.asyncio
+    async def test_a_failed_correction_is_spaced_by_the_cooldown(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        service, _hardware = self._wire(
+            state_machine,
+            coordinator_data,
+            mock_battery_controller,
+            BatteryMode.PROACTIVE_EXPORT,
+        )
+        coordinator_data.backup_reserve = 20
+        mock_battery_controller.last_write_failure = None
+        for setter in (
+            "set_self_consumption",
+            "set_force_discharge",
+            "set_proactive_export",
+        ):
+            setattr(mock_battery_controller, setter, AsyncMock(return_value=False))
+
+        await state_machine._perform_health_check(coordinator_data)
+        await state_machine._perform_health_check(coordinator_data)
+
+        service.send_notification.assert_awaited_once()
+        assert "reason not recorded" in service.send_notification.await_args.args[1]
+
+    @pytest.mark.asyncio
+    async def test_a_successful_correction_still_says_applied(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        service, _hardware = self._wire(
+            state_machine,
+            coordinator_data,
+            mock_battery_controller,
+            BatteryMode.PROACTIVE_EXPORT,
+        )
+        coordinator_data.backup_reserve = 20
+
+        await state_machine._perform_health_check(coordinator_data)
+
+        service.send_notification.assert_awaited_once()
+        title, message = service.send_notification.await_args.args
+        assert "FAILED" not in title
+        assert "Correction applied" in message
 
     @pytest.mark.asyncio
     async def test_reserve_mismatch_still_notifies(

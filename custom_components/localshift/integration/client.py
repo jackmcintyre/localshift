@@ -56,6 +56,8 @@ class PowerwallServiceClient:
         self._get_dry_run = get_dry_run
         # Set when an internal retry was skipped because Dry Run went on (#1374).
         self.dry_run_stopped = False
+        # Why the last write failed, for a notification to name (#1315).
+        self.last_failure: str | None = None
 
     async def _call_service(
         self, domain: str, service: str, data: dict[str, object]
@@ -72,9 +74,14 @@ class PowerwallServiceClient:
         every caller already handles (a transition aborts and is retried on a
         later cycle; a reserve re-step is not recorded as set).
         """
+        self.last_failure = None
         state = self.hass.states.get(entity_id)
         if state is not None and state.state != "unavailable":
             return False
+        self.last_failure = (
+            f"{entity_id} is {'missing' if state is None else 'unavailable'}, "
+            "write refused"
+        )
         _LOGGER.error(
             "[TRANSITION] Not writing %s: %s is %s",
             what,
@@ -115,6 +122,7 @@ class PowerwallServiceClient:
                 e,
                 exc_info=True,
             )
+            self.last_failure = f"{entity_id}: write error: {e}"
             return False
 
     async def set_operation_mode(self, mode: str) -> bool:
@@ -148,6 +156,7 @@ class PowerwallServiceClient:
                 e,
                 exc_info=True,
             )
+            self.last_failure = f"{entity_id}: write error: {e}"
             return False
 
     async def set_backup_reserve(self, value: int | float) -> bool:
@@ -181,6 +190,7 @@ class PowerwallServiceClient:
                 e,
                 exc_info=True,
             )
+            self.last_failure = f"{entity_id}: write error: {e}"
             return False
 
     async def set_grid_charging_allowed(self, allowed: bool) -> bool:
@@ -266,6 +276,9 @@ class PowerwallServiceClient:
                 if attempt < max_retries - 1:
                     await asyncio.sleep(retry_delay)
 
+        self.last_failure = (
+            f"{entity_id}: grid charging not confirmed after {max_retries} attempts"
+        )
         _LOGGER.error(
             "[TRANSITION] Grid charging allowed FAILED after %d attempts: expected=%s",
             max_retries,

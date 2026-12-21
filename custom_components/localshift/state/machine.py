@@ -2810,12 +2810,18 @@ class StateMachine:
         if self._recipe_superseded:
             return
         if not success:
-            # #1315: the notification says "Correction applied"; a correction
-            # whose writes failed (or were refused for an unavailable entity)
-            # applied nothing. The failed transition has its own notification.
+            # #1315: "Correction applied" would be untrue, so a failed
+            # correction gets its own notice naming why (a refused write to an
+            # unavailable entity, or a write error). The health check's
+            # correction cooldown limits it to one per attempt.
             _LOGGER.error(
                 "[HEALTH CHECK] Correction FAILED for mode %s - will retry after cooldown",
                 self._commanded_mode.value,
+            )
+            await self._notification_service.send_health_correction_failed_notification(
+                self._commanded_mode,
+                data,
+                self._battery_controller.last_write_failure,
             )
             return
         _LOGGER.info(

@@ -141,3 +141,44 @@ async def test_a_reserve_only_write_is_a_failure_on_an_unavailable_number(
     assert await getattr(controller, reserve_write)(40) is False
     assert hass.delivered == []
     assert hass.attempted == []  # refused before the service was awaited
+
+
+async def test_a_refused_write_records_why():
+    client = PowerwallServiceClient(_Hass({RESERVE: _state("unavailable")}), _ids)
+    assert await client.set_backup_reserve(40) is False
+    assert client.last_failure == f"{RESERVE} is unavailable, write refused"
+
+
+async def test_a_write_error_records_why_and_a_later_success_clears_it():
+    hass = _Hass({RESERVE: _state("10")})
+    client = PowerwallServiceClient(hass, _ids)
+
+    async def _boom(*_a, **_k):
+        raise RuntimeError("cloud said no")
+
+    real = hass.services.async_call
+    hass.services.async_call = _boom
+    assert await client.set_backup_reserve(40) is False
+    assert "cloud said no" in client.last_failure
+
+    hass.services.async_call = real
+    assert await client.set_backup_reserve(40) is True
+    assert client.last_failure is None
+
+
+async def test_a_grid_write_that_never_verifies_records_why():
+    hass = _Hass({GRID_SWITCH: _state("on")})
+
+    async def _then_unknown(domain, service, data, blocking=False, **_kw):
+        hass._states[data["entity_id"]] = _state("unknown")
+
+    hass.services.async_call = _then_unknown
+    client = PowerwallServiceClient(hass, _ids)
+    assert await client.set_grid_charging_allowed(False) is False
+    assert "not confirmed" in client.last_failure
+
+
+def test_the_controller_exposes_the_clients_reason():
+    controller = BatteryController(_Hass({}), _ids)
+    controller._service_client.last_failure = "why"
+    assert controller.last_write_failure == "why"

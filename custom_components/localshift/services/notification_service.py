@@ -387,6 +387,31 @@ class NotificationService:
 
         await self.send_notification(title, message)
 
+    async def send_health_correction_failed_notification(
+        self,
+        mode: BatteryMode,
+        data: CoordinatorData,
+        reason: str | None,
+    ) -> None:
+        """Notify when a health-check correction could not be applied (#1315).
+
+        Sent at most once per correction attempt, which the health check
+        spaces by its correction cooldown.
+        """
+        if not self._is_notification_enabled(SWITCH_NOTIFICATIONS_ENABLED):
+            _LOGGER.debug("Notifications disabled, skipping failed correction")
+            return
+
+        dry_run_prefix = self._get_dry_run_prefix()
+        title = f"{dry_run_prefix}{NOTIFICATION_PREFIX}Health Check Correction FAILED"
+        message = (
+            f"Hardware state drifted from commanded mode '{mode.value}' and "
+            f"the correction could not be applied: {reason or 'reason not recorded'}. "
+            f"Battery at {data.soc:.0f}%. Will retry after the cooldown."
+        )
+
+        await self.send_notification(title, message)
+
     def _is_tesla_grid_charging_sync(
         self, mode: BatteryMode, mismatch_details: dict
     ) -> bool:
