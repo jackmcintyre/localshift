@@ -45,7 +45,14 @@ BOOST_SCENARIO = "simulations/scenarios/cloudy-day.json"
 SYNTHETIC_SLOT = "simulations/replay-1120/2026-10-04T213040.json"
 # No ``ha_timezone`` of its own: the demand window falls back to HA's default.
 NO_ZONE_SCENARIO = "simulations/scenarios/inverted-night.json"
-CI_SUBSET = (PRECHARGE_DAY, SPIKE_INSTANT, BOOST_SCENARIO, SYNTHETIC_SLOT)
+WEATHER_SCENARIO = "simulations/scenarios/weather-adjusted-load.json"
+CI_SUBSET = (
+    PRECHARGE_DAY,
+    SPIKE_INSTANT,
+    BOOST_SCENARIO,
+    SYNTHETIC_SLOT,
+    WEATHER_SCENARIO,
+)
 
 
 @pytest.mark.replay_baseline
@@ -300,11 +307,14 @@ def test_the_script_reaches_the_engine_only_through_the_cycle_entry_point():
 
     The live-like arm adds one engine call, ``set_solar_accuracy_tracker``
     (the call the coordinator makes to attach the tracker), and two imports:
-    the tracker, and the Solcast analysis record it builds.
+    the tracker, and the Solcast analysis record it builds. A scenario that
+    opts into a weather block adds ``async_initialize_weather_correlation``,
+    the call start-up makes to load the learned record (#1303).
     """
     tree = _script_tree()
     assert _members_of(tree, "engine") == {
         "_history_fetcher",
+        "async_initialize_weather_correlation",
         "compute_derived_values",
         "set_solar_accuracy_tracker",
     }
