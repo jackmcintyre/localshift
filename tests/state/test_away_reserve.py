@@ -417,7 +417,9 @@ async def test_c6_stable_mode_steps_reserve_once(
     stepped = await machine._step_self_consumption_reserve(coordinator_data)
 
     assert stepped is True
-    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(30.0)
+    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(
+        30.0, False
+    )
     assert machine._self_consumption_reserve == 30.0
 
 
@@ -464,7 +466,9 @@ async def test_c7_release_when_away_ends(
     stepped = await machine._step_self_consumption_reserve(coordinator_data)
 
     assert stepped is True
-    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(10.0)
+    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(
+        10.0, False
+    )
     assert machine._self_consumption_reserve == 10.0
 
 
@@ -488,7 +492,9 @@ async def test_c8_slider_moved_mid_trip(
     stepped = await machine._step_self_consumption_reserve(coordinator_data)
 
     assert stepped is True
-    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(40.0)
+    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(
+        40.0, False
+    )
 
 
 @pytest.mark.asyncio
@@ -539,7 +545,9 @@ async def test_c6_perform_health_check_returns_early_after_stepping(
 
     await machine._perform_health_check(coordinator_data)
 
-    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(30.0)
+    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(
+        30.0, False
+    )
     mock_battery_controller.verify_current_state.assert_not_awaited()
 
 
@@ -644,7 +652,9 @@ async def test_c9_perform_health_check_skips_restep_in_transition_grace(
         dt_util.now() - machine._TRANSITION_GRACE_PERIOD - timedelta(seconds=1)
     )
     await machine._perform_health_check(coordinator_data)
-    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(30.0)
+    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(
+        30.0, False
+    )
 
 
 @pytest.mark.asyncio
@@ -876,3 +886,35 @@ async def test_reserve_step_stamps_self_command(
     # The tracked reserve is now 10, so only the stamp explains the signature.
     machine._last_reserve_step = None
     assert machine._is_signature_self_inflicted(dt_util.now()) is False
+
+
+@pytest.mark.asyncio
+async def test_reserve_steps_pass_dry_run_through_to_the_controller(
+    mock_battery_controller,
+    mock_notification_service,
+    mock_entity_validator,
+    coordinator_data,
+):
+    """#1320: with Dry Run on, neither reserve step asks the controller to write."""
+    machine = _exporting_machine(
+        mock_battery_controller,
+        mock_notification_service,
+        mock_entity_validator,
+        tracked=32.0,
+        fresh_soc=31.6,
+    )
+    machine._get_switch_state = lambda key: key == "dry_run"
+    coordinator_data.away_active = True
+    coordinator_data.manual_override = False
+
+    assert await machine._step_proactive_export_reserve(coordinator_data) is True
+    mock_battery_controller.set_proactive_export_reserve.assert_awaited_once_with(
+        30.0, True
+    )
+
+    machine._commanded_mode = BatteryMode.SELF_CONSUMPTION
+    machine._self_consumption_reserve = 10.0
+    assert await machine._step_self_consumption_reserve(coordinator_data) is True
+    mock_battery_controller.set_self_consumption_reserve.assert_awaited_once_with(
+        30.0, True
+    )
