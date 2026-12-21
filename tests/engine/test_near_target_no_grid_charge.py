@@ -103,8 +103,12 @@ class TestFeasibleActionsNearTarget:
 
         assert not set(actions) & set(_CHARGE)
 
-    def test_a_free_or_paid_slot_is_not_blocked(self):
-        slots = _slots(price=-0.02)
+    @pytest.mark.parametrize(
+        ("price", "gated"), [(-0.02, False), (0.0, True), (0.24, True)]
+    )
+    def test_only_a_negative_price_is_exempt(self, price, gated):
+        """0.0 is what an unpriced slot is filled with, so it stays gated."""
+        slots = _slots(price=price)
         actions = feasible_actions(
             TARGET - 2.0,
             slots[0],
@@ -114,7 +118,7 @@ class TestFeasibleActionsNearTarget:
             terminal_penalty_idx=ENTRY,
         )
 
-        assert set(actions) & set(_CHARGE)
+        assert bool(set(actions) & set(_CHARGE)) is not gated
 
     def test_arbitrage_mode_is_unchanged(self):
         slots = _slots()

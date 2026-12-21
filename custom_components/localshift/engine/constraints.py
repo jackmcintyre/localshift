@@ -23,9 +23,10 @@ boost charging (a genuine bargain worth filling fast). Shared with the reason-co
 classifier so the "very cheap" boundary agrees everywhere it is applied."""
 
 # Within this many points of the demand-window target, the live decision (slot 0)
-# in self-consumption mode does not charge from the grid unless the price is at
-# or below zero (#1391). Both charge modes park the battery at a reserve at or
-# above its charge, so while they run the battery stops covering the house and
+# in self-consumption mode does not charge from the grid unless the price is
+# negative (#1391; an unpriced slot is filled with 0.0, so zero stays gated).
+# Both charge modes park the battery at a reserve at or above its charge, so
+# while they run the battery stops covering the house and
 # the grid carries the whole load at the slot's price, to gain a few points.
 #
 # The trade, stated plainly: each re-plan moves the top-up to a later slot, which
@@ -211,7 +212,7 @@ def feasible_actions(
     can_charge = soc_pct < charge_ceiling
     if (
         slot_idx == 0
-        and slot.buy_price > 0
+        and slot.buy_price >= 0
         and config.optimization_mode == "self_consumption"
         and soc_pct >= charge_ceiling - NEAR_TARGET_NO_GRID_CHARGE_PCT
     ):
