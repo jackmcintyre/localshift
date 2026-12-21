@@ -182,3 +182,10 @@ def test_the_controller_exposes_the_clients_reason():
     controller = BatteryController(_Hass({}), _ids)
     controller._service_client.last_failure = "why"
     assert controller.last_write_failure == "why"
+
+
+def test_the_controller_can_forget_the_reason():
+    controller = BatteryController(_Hass({}), _ids)
+    controller._service_client.last_failure = "why"
+    controller.clear_write_failure()
+    assert controller.last_write_failure is None

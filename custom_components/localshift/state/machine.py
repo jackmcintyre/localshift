@@ -2021,6 +2021,9 @@ class StateMachine:
         self._in_mode_transition = True
         self._recipe_superseded = False
         transition_success = True
+        # #1315: a failure before the first write (an exception, a mode with no
+        # executor) must not report an earlier attempt's reason.
+        self._battery_controller.clear_write_failure()
 
         try:
             _LOGGER.info(

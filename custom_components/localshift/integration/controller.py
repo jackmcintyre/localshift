@@ -900,6 +900,10 @@ class BatteryController:
         """Why the last battery write failed, if it did (#1315)."""
         return self._service_client.last_failure
 
+    def clear_write_failure(self) -> None:
+        """Forget the last write failure, so a new attempt starts without one (#1315)."""
+        self._service_client.last_failure = None
+
     def _read_switch(self, entity_id: str) -> bool | None:
         """A switch's state, or None when it cannot be read (#1315)."""
         return self._validator.read_switch(entity_id)

@@ -1352,6 +1352,39 @@ class TestHealthCheckCloudSyncSuppression:
         assert "Correction applied" not in message
 
     @pytest.mark.asyncio
+    async def test_a_pre_write_failure_does_not_reuse_an_earlier_reason(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        """#1315: the reason is cleared as an attempt starts, not at its first write."""
+        service, _hardware = self._wire(
+            state_machine,
+            coordinator_data,
+            mock_battery_controller,
+            BatteryMode.PROACTIVE_EXPORT,
+        )
+        coordinator_data.backup_reserve = 20
+        # An earlier attempt left a refused-write reason behind.
+        mock_battery_controller.last_write_failure = "select.op_mode is unavailable"
+
+        def _clear():
+            mock_battery_controller.last_write_failure = None
+
+        mock_battery_controller.clear_write_failure = MagicMock(side_effect=_clear)
+        # This attempt fails before its first write, so records no reason.
+        for setter in (
+            "set_self_consumption",
+            "set_force_discharge",
+            "set_proactive_export",
+        ):
+            setattr(mock_battery_controller, setter, AsyncMock(return_value=False))
+
+        await state_machine._perform_health_check(coordinator_data)
+
+        message = service.send_notification.await_args.args[1]
+        assert "reason not recorded" in message
+        assert "select.op_mode is unavailable" not in message
+
+    @pytest.mark.asyncio
     async def test_a_failed_correction_is_spaced_by_the_cooldown(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
