@@ -56,12 +56,39 @@ class PowerwallServiceClient:
         self._get_dry_run = get_dry_run
         # Set when an internal retry was skipped because Dry Run went on (#1374).
         self.dry_run_stopped = False
+        # Why the last write failed, for a notification to name (#1315).
+        self.last_failure: str | None = None
 
     async def _call_service(
         self, domain: str, service: str, data: dict[str, object]
     ) -> None:
         """Call an HA service, bounded by SERVICE_CALL_TIMEOUT_SECONDS (#1369)."""
         await call_service_bounded(self.hass, domain, service, data)
+
+    def _refuses_write(self, entity_id: str, what: str) -> bool:
+        """True when Home Assistant would silently skip the write (#1315).
+
+        An entity service call against an unavailable or missing entity returns
+        without raising and delivers nothing, so the call would read as a
+        success. The write is refused here instead: it is a failed write, which
+        every caller already handles (a transition aborts and is retried on a
+        later cycle; a reserve re-step is not recorded as set).
+        """
+        self.last_failure = None
+        state = self.hass.states.get(entity_id)
+        if state is not None and state.state != "unavailable":
+            return False
+        self.last_failure = (
+            f"{entity_id} is {'missing' if state is None else 'unavailable'}, "
+            "write refused"
+        )
+        _LOGGER.error(
+            "[TRANSITION] Not writing %s: %s is %s",
+            what,
+            entity_id,
+            "missing" if state is None else "unavailable",
+        )
+        return True
 
     async def set_export_mode(self, mode: str) -> bool:
         """Set the Teslemetry allow_export mode (pv_only or battery_ok).
@@ -74,6 +101,8 @@ class PowerwallServiceClient:
             _LOGGER.warning("[TRANSITION] Unknown export mode requested: %s", mode)
 
         entity_id = self._get_entity_id("teslemetry_allow_export")
+        if self._refuses_write(entity_id, f"export mode {mode}"):
+            return False
         start_time = time.monotonic()
         _LOGGER.info("[TRANSITION] Setting export mode: %s -> %s", entity_id, mode)
 
@@ -93,6 +122,7 @@ class PowerwallServiceClient:
                 e,
                 exc_info=True,
             )
+            self.last_failure = f"{entity_id}: write error: {e}"
             return False
 
     async def set_operation_mode(self, mode: str) -> bool:
@@ -103,6 +133,8 @@ class PowerwallServiceClient:
 
         """
         entity_id = self._get_entity_id("teslemetry_operation_mode")
+        if self._refuses_write(entity_id, f"operation mode {mode}"):
+            return False
         start_time = time.monotonic()
         _LOGGER.info("[TRANSITION] Setting operation mode: %s -> %s", entity_id, mode)
 
@@ -124,6 +156,7 @@ class PowerwallServiceClient:
                 e,
                 exc_info=True,
             )
+            self.last_failure = f"{entity_id}: write error: {e}"
             return False
 
     async def set_backup_reserve(self, value: int | float) -> bool:
@@ -134,6 +167,8 @@ class PowerwallServiceClient:
 
         """
         entity_id = self._get_entity_id("teslemetry_backup_reserve")
+        if self._refuses_write(entity_id, f"backup reserve {value}"):
+            return False
         start_time = time.monotonic()
         _LOGGER.info("[TRANSITION] Setting backup reserve: %s -> %s", entity_id, value)
 
@@ -155,6 +190,7 @@ class PowerwallServiceClient:
                 e,
                 exc_info=True,
             )
+            self.last_failure = f"{entity_id}: write error: {e}"
             return False
 
     async def set_grid_charging_allowed(self, allowed: bool) -> bool:
@@ -182,6 +218,8 @@ class PowerwallServiceClient:
         retry_delay = 2.0  # seconds between retries
 
         self.dry_run_stopped = False
+        if self._refuses_write(entity_id, f"grid charging {allowed}"):
+            return False
         for attempt in range(max_retries):
             if attempt and self._get_dry_run is not None and self._get_dry_run():
                 # Issue #1374: Dry Run went on between retries; no further write.
@@ -202,9 +240,9 @@ class PowerwallServiceClient:
 
                 # Verify the state actually changed
                 await asyncio.sleep(1.0)  # Wait for state to propagate
-                actual_state = self._read_bool(entity_id)
+                actual_state = self._read_switch(entity_id)
 
-                if actual_state == allowed:
+                if actual_state is not None and actual_state == allowed:
                     _LOGGER.info(
                         "[TRANSITION] Grid charging allowed set to %s in %.2fs (verified)",
                         allowed,
@@ -238,6 +276,9 @@ class PowerwallServiceClient:
                 if attempt < max_retries - 1:
                     await asyncio.sleep(retry_delay)
 
+        self.last_failure = (
+            f"{entity_id}: grid charging not confirmed after {max_retries} attempts"
+        )
         _LOGGER.error(
             "[TRANSITION] Grid charging allowed FAILED after %d attempts: expected=%s",
             max_retries,
@@ -245,9 +286,13 @@ class PowerwallServiceClient:
         )
         return False
 
-    def _read_bool(self, entity_id: str, default: bool = False) -> bool:
-        """Read a boolean value from an entity's state (switch on/off)."""
+    def _read_switch(self, entity_id: str) -> bool | None:
+        """A switch's state, or None when it cannot be read (#1315).
+
+        Unknown is not a match: a default of False would read an unreadable
+        switch as "off" and verify a write that was never delivered.
+        """
         state = self.hass.states.get(entity_id)
         if state is None or state.state in ("unknown", "unavailable"):
-            return default
+            return None
         return state.state == "on"

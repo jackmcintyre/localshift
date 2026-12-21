@@ -55,6 +55,17 @@ class TransitionValidator:
             return default
         return state.state == "on"
 
+    def read_switch(self, entity_id: str) -> bool | None:
+        """A switch's state, or None when it cannot be read (#1315).
+
+        Verification must not treat an unreadable switch as "off": that would
+        match an expected "off" without anything having been checked.
+        """
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unknown", "unavailable"):
+            return None
+        return state.state == "on"
+
     def read_float(self, entity_id: str, default: float = 0.0) -> float:
         """Read a float value from an entity's state."""
         state = self.hass.states.get(entity_id)
@@ -128,7 +139,7 @@ class TransitionValidator:
                 self.read_str(export_mode_entity) if expected_export_mode else None
             )
             current_grid_charging = (
-                self.read_bool(grid_charging_entity)
+                self.read_switch(grid_charging_entity)
                 if expected_grid_charging_allowed is not None
                 else None
             )
@@ -216,7 +227,7 @@ class TransitionValidator:
         # Issue #375: grid_charging must be validated - it's critical for self_consumption mode
         final_operation_mode = self.read_str(operation_mode_entity)
         final_grid_charging = (
-            self.read_bool(grid_charging_entity)
+            self.read_switch(grid_charging_entity)
             if expected_grid_charging_allowed is not None
             else None
         )
@@ -370,7 +381,7 @@ class TransitionValidator:
             self.read_str(export_mode_entity) if expected_export_mode else None
         )
         current_grid_charging = (
-            self.read_bool(grid_charging_entity)
+            self.read_switch(grid_charging_entity)
             if expected_grid_charging_allowed is not None
             else None
         )

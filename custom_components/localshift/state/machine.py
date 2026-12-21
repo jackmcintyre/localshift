@@ -2021,6 +2021,9 @@ class StateMachine:
         self._in_mode_transition = True
         self._recipe_superseded = False
         transition_success = True
+        # #1315: a failure before the first write (an exception, a mode with no
+        # executor) must not report an earlier attempt's reason.
+        self._battery_controller.clear_write_failure()
 
         try:
             _LOGGER.info(
@@ -2759,7 +2762,8 @@ class StateMachine:
             grid_charging_entity = self._battery_controller._get_entity_id(  # noqa: SLF001
                 "teslemetry_allow_charging_from_grid"
             )
-            actual_grid_charging = self._battery_controller._read_bool(  # noqa: SLF001
+            # #1315: unreadable is a mismatch (None != expected), not "off".
+            actual_grid_charging = self._battery_controller._read_switch(  # noqa: SLF001
                 grid_charging_entity
             )
 
@@ -2808,16 +2812,25 @@ class StateMachine:
         """
         if self._recipe_superseded:
             return
-        if success:
-            _LOGGER.info(
-                "[HEALTH CHECK] Correction successful for mode %s",
-                self._commanded_mode.value,
-            )
-        else:
+        if not success:
+            # #1315: "Correction applied" would be untrue, so a failed
+            # correction gets its own notice naming why (a refused write to an
+            # unavailable entity, or a write error). The health check's
+            # correction cooldown limits it to one per attempt.
             _LOGGER.error(
                 "[HEALTH CHECK] Correction FAILED for mode %s - will retry after cooldown",
                 self._commanded_mode.value,
             )
+            await self._notification_service.send_health_correction_failed_notification(
+                self._commanded_mode,
+                data,
+                self._battery_controller.last_write_failure,
+            )
+            return
+        _LOGGER.info(
+            "[HEALTH CHECK] Correction successful for mode %s",
+            self._commanded_mode.value,
+        )
         # Send notification about health check correction (may be suppressed)
         await self._notification_service.send_health_correction_notification(
             self._commanded_mode, data, mismatch_details

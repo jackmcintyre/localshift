@@ -144,8 +144,7 @@ class TestSendNotification:
         calls = mock_hass.services.async_call.call_args_list
         assert [call[0][0] for call in calls] == ["notify", "persistent_notification"]
         assert (
-            "Failed to create persistent notification: All services fail"
-            in caplog.text
+            "Failed to create persistent notification: All services fail" in caplog.text
         )
 
 
@@ -187,6 +186,12 @@ class TestNotificationPreferences:
         # Test health correction is skipped
         await service.send_health_correction_notification(
             BatteryMode.SELF_CONSUMPTION, coordinator_data
+        )
+        mock_hass.services.async_call.assert_not_called()
+
+        # Test a failed health correction is skipped
+        await service.send_health_correction_failed_notification(
+            BatteryMode.SELF_CONSUMPTION, coordinator_data, "why"
         )
         mock_hass.services.async_call.assert_not_called()
 
@@ -567,6 +572,22 @@ class TestAlertNotifications:
         assert "Health Check Correction" in title
         assert "self_consumption" in message
         assert "50%" in message
+
+    @pytest.mark.asyncio
+    async def test_failed_health_correction_names_the_reason(
+        self, notification_service, coordinator_data, mock_hass
+    ):
+        """#1315: a failed correction says so and why; it never says applied."""
+        await notification_service.send_health_correction_failed_notification(
+            BatteryMode.SELF_CONSUMPTION,
+            coordinator_data,
+            "select.x is unavailable, write refused",
+        )
+
+        data = mock_hass.services.async_call.call_args[0][2]
+        assert "FAILED" in data["title"]
+        assert "select.x is unavailable, write refused" in data["message"]
+        assert "Correction applied" not in data["message"]
 
     @pytest.mark.asyncio
     async def test_health_correction_suppressed_for_tesla_grid_charging_sync(

@@ -374,6 +374,7 @@ class TestOverrideLifecycle:
         state_machine._notification_service.send_health_correction_notification = (
             AsyncMock()
         )
+        state_machine._notification_service.send_health_correction_failed_notification = AsyncMock()
 
         with patch(
             "custom_components.localshift.state.machine.dt_util.now"
@@ -660,6 +661,7 @@ class TestDebounceAndRetryTagging:
         state_machine._notification_service.send_health_correction_notification = (
             AsyncMock()
         )
+        state_machine._notification_service.send_health_correction_failed_notification = AsyncMock()
 
         with patch(
             "custom_components.localshift.state.machine.dt_util.now"

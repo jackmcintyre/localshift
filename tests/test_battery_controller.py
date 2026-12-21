@@ -1190,8 +1190,9 @@ class TestReserveSettleVerify:
                 state.state = "self_consumption"
             elif "backup_reserve" in entity_id:
                 reserve_reads["n"] += 1
-                # loop match (10) -> settle sees revert (80) -> retry converges (10)
-                state.state = "80" if reserve_reads["n"] == 2 else "10"
+                # write pre-check (1), loop match (2), settle sees revert (3),
+                # retry converges. #1315: each write first reads its target.
+                state.state = "80" if reserve_reads["n"] == 3 else "10"
             elif "allow_export" in entity_id:
                 state.state = TESLEMETRY_EXPORT_PV_ONLY
             elif "allow_charging_from_grid" in entity_id:
