@@ -26,7 +26,7 @@ from __future__ import annotations
 import ast
 import json
 import time
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -699,12 +699,23 @@ class TestTheBaselineReportsTheBillAndTheEndingBattery:
 class TestEveryRealDayReplaysATomorrowWithSun:
     """#1302: an empty tomorrow makes afternoon plans buy energy live never would."""
 
-    def _capture(self, tmp_path, source, tomorrow, hour="15:05:40"):
+    @staticmethod
+    def _day(first="2026-10-07", count=48, kw=1.0):
+        start = datetime.fromisoformat(f"{first}T00:00:00+11:00")
+        return [
+            {
+                "period_start": (start + timedelta(minutes=30 * i)).isoformat(),
+                "pv_estimate": kw,
+            }
+            for i in range(count)
+        ]
+
+    def _capture(self, tmp_path, source, tomorrow):
         path = tmp_path / "day.json"
         path.write_text(
             json.dumps({
                 "input": {
-                    "test_time": f"2026-10-06T{hour}+11:00",
+                    "test_time": "2026-10-06T15:05:40+11:00",
                     "solar_source": source,
                     "solcast_tomorrow": tomorrow,
                 }
@@ -714,16 +725,28 @@ class TestEveryRealDayReplaysATomorrowWithSun:
 
     def test_every_tracked_real_day_carries_a_tomorrow(self):
         gaps = rpb.tomorrow_gaps(rpb.tracked_captures())
-        assert not gaps, "real-day captures with no solcast_tomorrow: " + ", ".join(
-            p.name for p in gaps
+        assert not gaps, "unusable solcast_tomorrow: " + ", ".join(
+            f"{p.name} ({why})" for p, why in gaps
         )
 
-    def test_an_afternoon_capture_with_an_empty_tomorrow_is_caught(self, tmp_path):
-        capture = self._capture(tmp_path, "measured", [])
-        assert rpb.tomorrow_gaps([capture]) == [capture]
+    @pytest.mark.parametrize(
+        ("tomorrow", "why"),
+        [
+            ([], "empty"),
+            (_day(kw=0.0), "all zero"),
+            (_day(count=24), "covers 24 of 48"),
+            (_day(first="2026-10-06"), "not midnight on 2026-10-07"),
+        ],
+        ids=["empty", "all-zero", "partial", "wrong-day"],
+    )
+    def test_an_unusable_tomorrow_is_caught(self, tmp_path, tomorrow, why):
+        capture = self._capture(tmp_path, "measured", tomorrow)
+        [(found, reason)] = rpb.tomorrow_gaps([capture])
+        assert found == capture
+        assert why in reason
 
-    def test_a_capture_with_a_tomorrow_passes(self, tmp_path):
-        capture = self._capture(tmp_path, "measured", [{"pv_estimate": 1.0}])
+    def test_a_whole_day_with_sun_passes(self, tmp_path):
+        capture = self._capture(tmp_path, "measured", self._day())
         assert rpb.tomorrow_gaps([capture]) == []
 
     def test_a_hand_written_scenario_chooses_its_own_tomorrow(self, tmp_path):

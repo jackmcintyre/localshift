@@ -46,7 +46,10 @@ Two data caveats, both load-bearing — read before trusting a replay:
      forward 24 h. It is a stand-in, not data, and the field says so.
 
    ``--backfill-tomorrow DIR...`` adds this to captures already on disk (the
-   recorder only keeps about ten days, so they cannot be re-captured).
+   recorder only keeps about ten days, so they cannot be re-captured). The
+   result depends on which folders are backfilled together: a day's next day
+   is found among the captures given, so replay-1119 (12 Oct) and replay-1120
+   (2-11 Oct) must go in one run, or 11 Oct falls back to its own day shifted.
 
 Credentials: HOMEASSISTANT_URL / HOMEASSISTANT_TOKEN from the environment,
 falling back to ~/.claude.json.
@@ -339,8 +342,13 @@ def backfill_tomorrow(paths: list[Path]) -> dict[str, int]:
 # --------------------------------------------------------------------------
 
 
-def build_day(url: str, token: str, decision_at: datetime) -> dict[str, Any] | None:
-    """Assemble one scenario dict from the state of the world at decision_at."""
+def build_day(
+    url: str, token: str, decision_at: datetime, now: datetime | None = None
+) -> dict[str, Any] | None:
+    """Assemble one scenario dict from the state of the world at decision_at.
+
+    ``now`` is the clock the next day is judged against; tests pass their own.
+    """
     day_start = decision_at.replace(hour=0, minute=0, second=0, microsecond=0)
     day_end = day_start + timedelta(days=1)
 
@@ -378,7 +386,7 @@ def build_day(url: str, token: str, decision_at: datetime) -> dict[str, Any] | N
 
     # Tomorrow, once it is over and recorded; else today's day moved forward.
     next_day = None
-    if day_end + timedelta(days=1) <= datetime.now(day_end.tzinfo):
+    if day_end + timedelta(days=1) <= (now or datetime.now(day_end.tzinfo)):
         tomorrow_hist = history(
             url, token, [SOLAR_POWER], day_end, day_end + timedelta(days=1)
         )

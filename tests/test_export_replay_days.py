@@ -98,3 +98,63 @@ def test_backfill_leaves_hand_written_and_already_filled_captures_alone(tmp_path
     counts = erd.backfill_tomorrow([hand, filled])
     assert counts["left"] == 2
     assert (hand.read_text(), filled.read_text()) == before
+
+
+# --- the live export path (build_day) -------------------------------------
+
+DECISION = datetime.fromisoformat("2026-10-06T15:00:00+11:00")
+DAY_START = datetime.fromisoformat("2026-10-06T00:00:00+11:00")
+DAY_END = DAY_START + timedelta(days=1)
+
+
+def _fake_history(calls):
+    """Home Assistant stand-in: today's sun is 3 kW, the next day's is 6 kW."""
+
+    def sample(when, value):
+        return {"last_updated": when.isoformat(), "state": str(value)}
+
+    def fake(url, token, entities, start, end):
+        calls.append((tuple(entities), start))
+        if entities == [erd.SOLAR_POWER]:
+            sun = 6.0 if start >= DAY_END else 3.0
+            return {erd.SOLAR_POWER: [sample(start + timedelta(hours=10), sun)]}
+        at = DECISION - timedelta(minutes=5)
+        forecast = [
+            {"time": (DECISION + timedelta(minutes=30 * i)).isoformat(), "value": 0.2}
+            for i in range(4)
+        ]
+        out = {
+            entity: [sample(at, 50.0)]
+            for entity in (*erd.SCALARS.values(), erd.SOLCAST_TODAY)
+        }
+        for entity in (erd.PRICE_GENERAL, erd.PRICE_FEED_IN):
+            out[entity] = [{**sample(at, 0.2), "attributes": {"forecast": forecast}}]
+        return out
+
+    return fake
+
+
+def _build(monkeypatch, now):
+    calls: list = []
+    monkeypatch.setattr(erd, "history", _fake_history(calls))
+    scenario = erd.build_day("u", "t", DECISION, now=now)
+    return scenario["input"], calls
+
+
+def test_a_finished_next_day_is_filed_under_its_own_midnight(monkeypatch):
+    inp, _ = _build(monkeypatch, DAY_END + timedelta(days=2))
+    assert inp["solar_tomorrow_source"] == erd.TOMORROW_MEASURED
+    tomorrow = inp["solcast_tomorrow"]
+    assert tomorrow[0]["period_start"] == DAY_END.isoformat()
+    # the 6 kW reading lands in the 10:00 bucket of the next day, not today's
+    assert tomorrow[20]["pv_estimate"] == 6.0
+    assert {s["pv_estimate"] for s in inp["solcast_today"]} == {0.0, 3.0}
+
+
+def test_a_next_day_still_in_progress_is_not_used(monkeypatch):
+    inp, calls = _build(monkeypatch, DAY_END + timedelta(hours=12))
+    assert inp["solar_tomorrow_source"] == erd.TOMORROW_SHIFTED
+    assert all(
+        start < DAY_END for entities, start in calls if entities == (erd.SOLAR_POWER,)
+    )
+    assert inp["solcast_tomorrow"][20]["pv_estimate"] == 3.0
