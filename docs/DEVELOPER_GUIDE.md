@@ -417,7 +417,11 @@ merge to `main`. There is no other deploy path, and agents never deploy.
 4. The new code loads at the next HA restart, which Jack does.
 5. After the restart the deployer runs `scripts/deploy_check.py --before B
    --after A --expect-recompile --component-dir DIR`. A failed check restores
-   the previous files automatically and asks for another restart.
+   the previous files automatically and asks for another restart. An intended
+   change to a reported config option is declared in
+   `custom_components/localshift/expected-changes.json` (with an `expires` date).
+   It ships inside the integration, so the check finds it in the container; no
+   deployer change is involved.
 
 So approving a PR means "live at the next HA restart once the pull deployer has
 shipped it". Code can sit on disk before that restart, and any HA restart (an

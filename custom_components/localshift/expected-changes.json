@@ -1,0 +1,5 @@
+{
+  "_readme": "Intended config_options changes for the next ship, read by scripts/deploy_check.py after the restart. A PR that intentionally changes a reported option adds an entry under config_options: \"KEY\": {\"old\": ..., \"new\": ...}, and sets \"expires\" (YYYY-MM-DD, a few days ahead). After the expiry the entries are ignored and the change fails the check, so a stale declaration cannot hide a later change. Clear the entries after a successful ship.",
+  "expires": null,
+  "config_options": {}
+}
