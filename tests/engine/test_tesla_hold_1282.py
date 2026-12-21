@@ -320,10 +320,141 @@ class TestHoldNudge:
         assert branch(True, False, 0.0, 30.0, False, True) == "margin_off"
         assert branch(True, False, 15.0, 30.0, True, True) == "blind"
         assert branch(True, False, 15.0, 30.0, False, False) == "not_permitted"
-        assert branch(True, False, 15.0, None, False, True) == "wait"
+        assert branch(True, False, 15.0, None, False, True, 20.0) == "wait"
+        assert branch(True, False, 15.0, None, False, True, 5.0) == "deadband"
+        assert branch(True, False, 15.0, None, False, True, None) == "deadband"
         assert branch(True, False, 15.0, 5.0, False, True) == "nudge"
+        assert branch(True, False, 15.0, 15.0, False, True) == "nudge"
+        assert branch(True, False, 15.0, 15.1, False, True) == "wait"
         facade._nudge_spent = True
         assert branch(True, False, 15.0, 30.0, False, True) == "spent"
+
+    def test_unknown_slack_inside_the_backstop_deadband_lets_the_plan_charge(self):
+        """Hold at 96% of a 100% target, slack unknown all afternoon: neither
+        backstop acts on a gap of 5 points or less, so waiting would enter the
+        window short. The plan's charge goes ahead, as on main."""
+        facade = OptimizerFacade()
+        data = _data(general_price=0.10, soc=96.0)
+        cfg = _config(solar_topup_slack_min=None, precharge_runway_slack_min=600.0)
+        _hold_recognised(facade, data, cfg)
+        assert data.tesla_hold_active is True
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            cfg,
+            plan_mode=BatteryMode.GRID_CHARGING,
+            now=T0 + timedelta(minutes=20),
+        )
+        assert data.active_mode == BatteryMode.GRID_CHARGING
+        assert data.tesla_hold_branch == "deadband"
+
+    def test_latched_nudge_whose_slack_turns_unknown_waits_not_grid_charges(self):
+        facade = OptimizerFacade()
+        data = _data(general_price=0.10)
+        _hold_recognised(facade, data, _config(solar_topup_slack_min=150.0))
+        _assign(
+            facade,
+            data,
+            _config(solar_topup_slack_min=5.0),
+            now=T0 + timedelta(minutes=20),
+        )
+        assert data.active_mode == BatteryMode.BOOST_CHARGING
+        assert data.boost_solar_only is True
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            _config(solar_topup_slack_min=None),
+            plan_mode=BatteryMode.GRID_CHARGING,
+            now=T0 + timedelta(minutes=25),
+        )
+        assert data.active_mode == BatteryMode.SELF_CONSUMPTION
+        assert data.boost_solar_only is False
+
+    def test_latched_nudge_whose_slack_turns_unknown_in_the_deadband_charges(self):
+        facade = OptimizerFacade()
+        data = _data(general_price=0.10)
+        _hold_recognised(facade, data, _config(solar_topup_slack_min=150.0))
+        _assign(
+            facade,
+            data,
+            _config(solar_topup_slack_min=5.0),
+            now=T0 + timedelta(minutes=20),
+        )
+        data.soc = 97.0
+        data.mode_decision_allowed = True
+        _assign(
+            facade,
+            data,
+            _config(solar_topup_slack_min=None),
+            plan_mode=BatteryMode.GRID_CHARGING,
+            now=T0 + timedelta(minutes=25),
+        )
+        assert data.active_mode == BatteryMode.GRID_CHARGING
+
+    def test_nudge_gets_first_chance_when_the_runway_arm_ties_it(self):
+        """Today's race: runway slack 14 under the 15 margin, solar slack exactly
+        15. The solar-only nudge fires, not the grid-allowed runway boost."""
+        facade = OptimizerFacade()
+        data = _data(general_price=0.10)
+        _hold_recognised(
+            facade,
+            data,
+            _config(solar_topup_slack_min=150.0, precharge_runway_slack_min=600.0),
+        )
+        _assign(
+            facade,
+            data,
+            _config(solar_topup_slack_min=15.0, precharge_runway_slack_min=14.0),
+            now=T0 + timedelta(minutes=20),
+        )
+        assert data.active_mode == BatteryMode.BOOST_CHARGING
+        assert data.boost_solar_only is True
+        assert data.debug_mode_source == "tesla_hold_nudge"
+        assert facade._nudge_spent is False
+
+    def test_runway_arm_still_wins_when_solar_slack_is_above_the_margin(self):
+        facade = OptimizerFacade()
+        data = _data(general_price=0.10)
+        _hold_recognised(
+            facade,
+            data,
+            _config(solar_topup_slack_min=150.0, precharge_runway_slack_min=600.0),
+        )
+        _assign(
+            facade,
+            data,
+            _config(solar_topup_slack_min=40.0, precharge_runway_slack_min=14.0),
+            now=T0 + timedelta(minutes=20),
+        )
+        assert data.active_mode == BatteryMode.BOOST_CHARGING
+        assert data.boost_solar_only is False
+        assert data.debug_mode_source == "runway_backstop"
+
+    def test_a_flickering_branch_is_not_logged_every_cycle(self):
+        facade = OptimizerFacade()
+        data = _data()
+        waiting = _config(solar_topup_slack_min=150.0, precharge_runway_slack_min=600.0)
+        blind = _config(solar_topup_slack_min=150.0, precharge_runway_slack_min=None)
+        _hold_recognised(facade, data, waiting)
+        for i in range(2):  # the first branch settles and is logged
+            _assign(facade, data, waiting, now=T0 + timedelta(minutes=16 + i))
+        before = len([e for e in data.decision_log if "hold branch" in e["reason"]])
+        for i in range(10):
+            _assign(
+                facade,
+                data,
+                blind if i % 2 else waiting,
+                now=T0 + timedelta(minutes=20 + i),
+            )
+        after = len([e for e in data.decision_log if "hold branch" in e["reason"]])
+        assert after == before
+        for i in range(3):
+            _assign(facade, data, blind, now=T0 + timedelta(minutes=40 + i))
+        assert data.tesla_hold_branch == "blind"
+        lines = [e["reason"] for e in data.decision_log if "hold branch" in e["reason"]]
+        assert lines[-1].startswith("Tesla hold branch: blind")
 
     def test_nudge_fires_late_not_at_detection(self):
         """Slack runs down while held; the nudge fires only once it is under the
