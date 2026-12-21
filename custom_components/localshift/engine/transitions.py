@@ -189,8 +189,9 @@ def _transition_charge_grid(
     )
     max_charge_kwh = effective_charge_kwh / config.charge_efficiency
 
+    grid_export = 0.0
     if net_kwh > 0:
-        next_soc, grid_import = _charge_grid_with_solar(
+        next_soc, grid_import, grid_export = _charge_grid_with_solar(
             soc_pct, net_kwh, effective_charge_kwh, capacity_kwh, config
         )
     else:
@@ -201,7 +202,7 @@ def _transition_charge_grid(
     if next_soc > config.max_soc_pct:
         return _clip_charge_to_max_soc(soc_pct, net_kwh, next_soc, capacity_kwh, config)
 
-    return next_soc, grid_import, 0.0
+    return next_soc, grid_import, grid_export
 
 
 def _charge_grid_with_solar(
@@ -210,24 +211,31 @@ def _charge_grid_with_solar(
     effective_charge_kwh: float,
     capacity_kwh: float,
     config: OptimizerConfig,
-) -> tuple[float, float]:
-    """Calculate grid charge with solar surplus."""
-    solar_to_battery = net_kwh * config.charge_efficiency
-    soc_from_solar = (solar_to_battery / capacity_kwh) * 100.0
-    remaining_headroom = config.max_soc_pct - soc_pct - soc_from_solar
+) -> tuple[float, float, float]:
+    """Calculate grid charge with solar surplus.
 
-    if remaining_headroom > 0:
-        grid_charge_stored_kwh = min(
-            effective_charge_kwh, (remaining_headroom / 100.0) * capacity_kwh
-        )
-    else:
-        grid_charge_stored_kwh = 0.0
+    Solar surplus charges the battery first, up to the room left under
+    ``max_soc_pct``; the grid tops up what room remains. Whatever surplus the
+    battery cannot take is exported (issue #1293: it used to vanish).
 
+    Returns:
+        (next_soc, grid_import_kwh, grid_export_kwh)
+
+    """
+    headroom_stored_kwh = max(
+        0.0, (config.max_soc_pct - soc_pct) / 100.0 * capacity_kwh
+    )
+    solar_to_battery_kwh = min(net_kwh, headroom_stored_kwh / config.charge_efficiency)
+    solar_stored_kwh = solar_to_battery_kwh * config.charge_efficiency
+    grid_charge_stored_kwh = min(
+        effective_charge_kwh, max(0.0, headroom_stored_kwh - solar_stored_kwh)
+    )
     grid_import_kwh = grid_charge_stored_kwh / config.charge_efficiency
-    delta_soc_from_grid = grid_charge_stored_kwh / capacity_kwh * 100.0
-    delta_soc_from_solar = solar_to_battery / capacity_kwh * 100.0
-    next_soc = soc_pct + delta_soc_from_grid + delta_soc_from_solar
-    return next_soc, grid_import_kwh
+    grid_export_kwh = max(0.0, net_kwh - solar_to_battery_kwh)
+    next_soc = (
+        soc_pct + (solar_stored_kwh + grid_charge_stored_kwh) / capacity_kwh * 100.0
+    )
+    return next_soc, grid_import_kwh, grid_export_kwh
 
 
 def _charge_grid_with_deficit(
@@ -302,8 +310,10 @@ def _transition_export(
         grid_export_kwh = net_kwh + battery_discharge_kwh
         return next_soc, 0.0, grid_export_kwh
 
-    grid_export_kwh = max(0.0, battery_discharge_kwh + net_kwh)
-    return next_soc, 0.0, grid_export_kwh
+    # Load the battery cannot cover (at the floor, or past the discharge rate) is
+    # imported and priced; it used to have no source at all (issue #1293).
+    supply_kwh = battery_discharge_kwh + net_kwh
+    return next_soc, max(0.0, -supply_kwh), max(0.0, supply_kwh)
 
 
 def _transition_hold_strict(

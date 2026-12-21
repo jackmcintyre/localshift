@@ -332,7 +332,7 @@
    ]
   },
   "live_like": {
-   "cash_cost": -19.63754,
+   "cash_cost": -19.5376,
    "commanded_mode": "self_consumption",
    "coverage": {
     "confidence_ceiling_today": 0.673282,
@@ -388,9 +388,9 @@
     "can_solar_reach_target": true,
     "error_message": null,
     "planner_version": "dp_v1",
-    "projected_export_kwh": 65.082,
+    "projected_export_kwh": 65.581,
     "projected_import_kwh": 3.3,
-    "projected_net_cost": -19.5717,
+    "projected_net_cost": -19.4717,
     "reason_code_histogram": {
      "HIGH_SELL_PRICE_EXPORT": 3,
      "IDLE": 8,
@@ -447,9 +447,9 @@
     "planner_version": "dp_v1",
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 234.0,
-    "projected_export_kwh": 65.082,
+    "projected_export_kwh": 65.581,
     "projected_import_kwh": 3.3,
-    "projected_net_cost": -19.5717,
+    "projected_net_cost": -19.4717,
     "reason_code_histogram": {
      "HIGH_SELL_PRICE_EXPORT": 3,
      "IDLE": 8,
@@ -501,7 +501,7 @@
     ["2026-02-16T13:00:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 60.69, 1.65, 0.0, 4.256, 0.233, 0.12, 0.4, 10.0],
     ["2026-02-16T13:30:00+11:00", 30, "export_proactive", "NEGATIVE_FIT_AVOIDANCE", 41.2, 0.0, 6.4352, 4.168, 0.233, 0.12, 0.4, 10.0],
     ["2026-02-16T14:00:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 78.37, 1.65, 0.0, 4.036, 0.231, 0.1, -0.2, 10.0],
-    ["2026-02-16T14:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 100.0, 0.0, 0.0, 3.904, 0.231, 0.1, -0.2, 10.0],
+    ["2026-02-16T14:30:00+11:00", 30, "charge_grid_normal", "TARGET_SHORTFALL_RISK", 100.0, 0.0, 0.4997, 3.904, 0.231, 0.1, -0.2, 10.0],
     ["2026-02-16T15:00:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 3.5397, 3.816, 0.277, 0.08, -0.25, 10.0],
     ["2026-02-16T15:30:00+11:00", 30, "hold", "SOC_CEILING_CONSTRAINT", 100.0, 0.0, 3.4517, 3.728, 0.277, 0.08, -0.25, 10.0],
     ["2026-02-16T16:00:00+11:00", 30, "export_proactive", "HIGH_SELL_PRICE_EXPORT", 80.51, 0.0, 5.4842, 3.376, 0.392, 0.1, 0.3, 10.0],

@@ -371,7 +371,11 @@ def test_planner_does_not_export_into_the_window_tail():
     )
     assert result.success
     inside = result.decisions[:8]
-    assert sum(d.grid_import_kwh for d in inside) == pytest.approx(0.0, abs=1e-6)
+    # Slot 0 sits 2.5 points above its export floor, so it can export only what the
+    # battery can spare and imports the rest of the slot's load, priced (issue
+    # #1293: it used to be served by nothing). Past that, the floor carries the
+    # window tail, so nothing else in the window imports.
+    assert sum(d.grid_import_kwh for d in inside[1:]) == pytest.approx(0.0, abs=1e-6)
     # Every export lands at or above its slot floor, and the floor carries the
     # window tail that sits below the price bar.
     exports = [d for d in inside if d.action == PlannerAction.EXPORT_PROACTIVE]

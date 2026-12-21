@@ -191,7 +191,7 @@
    ]
   },
   "strict": {
-   "cash_cost": 1.197892,
+   "cash_cost": 1.198172,
    "commanded_mode": "proactive_export",
    "data": {
     "boost_charge_active": false,
@@ -224,8 +224,8 @@
     "error_message": null,
     "planner_version": "dp_v1",
     "projected_export_kwh": 40.91,
-    "projected_import_kwh": 0.8,
-    "projected_net_cost": 1.1979,
+    "projected_import_kwh": 0.803,
+    "projected_net_cost": 1.1982,
     "reason_code_histogram": {
      "IDLE": 10,
      "NEGATIVE_FIT_AVOIDANCE": 3,
@@ -283,8 +283,8 @@
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 892.0,
     "projected_export_kwh": 40.91,
-    "projected_import_kwh": 0.8,
-    "projected_net_cost": 1.1979,
+    "projected_import_kwh": 0.803,
+    "projected_net_cost": 1.1982,
     "reason_code_histogram": {
      "IDLE": 10,
      "NEGATIVE_FIT_AVOIDANCE": 3,
@@ -337,7 +337,7 @@
     ["2026-03-15T02:00:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 9.66, 0.0, 0.0, 0.0, 0.2, 0.11, 0.04, 5.0],
     ["2026-03-15T02:30:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 8.1, 0.0, 0.0, 0.0, 0.2, 0.1, 0.03, 5.0],
     ["2026-03-15T03:00:00+11:00", 30, "hold", "SOLAR_OPPORTUNITY_WAIT", 6.54, 0.0, 0.0, 0.0, 0.2, 0.1, 0.03, 5.0],
-    ["2026-03-15T03:30:00+11:00", 30, "export_proactive", "NEGATIVE_FIT_AVOIDANCE", 5.0, 0.0, 0.0, 0.0, 0.2, 0.1, 0.02, 5.0],
+    ["2026-03-15T03:30:00+11:00", 30, "export_proactive", "NEGATIVE_FIT_AVOIDANCE", 5.0, 0.0028, 0.0, 0.0, 0.2, 0.1, 0.02, 5.0],
     ["2026-03-15T04:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.2, 0.0, 0.0, 0.2, 0.1, 0.02, 5.0],
     ["2026-03-15T04:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.2, 0.0, 0.0, 0.2, 0.11, 0.01, 5.0],
     ["2026-03-15T05:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 5.0, 0.2, 0.0, 0.0, 0.2, 0.11, 0.01, 5.0],
