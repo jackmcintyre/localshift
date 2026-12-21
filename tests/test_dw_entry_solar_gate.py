@@ -27,7 +27,7 @@ SOLAR_CANNOT_REACH = (
     "simulations/replay/2026-08-25.json",
     "simulations/replay-1120/2026-10-07T190040.json",
     "simulations/replay-1120/2026-10-06T123040.json",
-    # SOC is 100% now but solar-only SOC sits at the floor through the window: the
+    # SOC is 100% now but solar-only SOC reaches only 33% in the window: the
     # gate counts only SOC inside the window, not the starting SOC.
     "simulations/replay-1120/2026-10-08T173040.json",
 )
