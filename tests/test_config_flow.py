@@ -673,7 +673,7 @@ class TestOptionsFlow:
     async def test_options_flow_pricing_source_updates_and_proceeds(
         self, mock_hass, mock_config_entry
     ):
-        """Test pricing source selection updates config and proceeds to entity mappings."""
+        """Pricing source selection is held and proceeds to entity mappings."""
         flow = LocalShiftConfigFlow.async_get_options_flow(mock_config_entry)
         flow.handler = mock_config_entry.entry_id
 
@@ -700,7 +700,9 @@ class TestOptionsFlow:
 
         assert result["type"] == FlowResultType.FORM
         assert result["step_id"] == "entity_mappings"
-        mock_config_entries.async_update_entry.assert_called_once()
+        # Issue #1296: the choice is held, not written; the mappings step writes.
+        mock_config_entries.async_update_entry.assert_not_called()
+        assert flow._pending_source == user_input
 
     @pytest.mark.asyncio
     async def test_entity_mappings_prefilled_form_validates_under_amber(
