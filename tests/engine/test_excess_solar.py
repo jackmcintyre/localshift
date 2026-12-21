@@ -16,6 +16,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from custom_components.localshift.const import (
+    BATTERY_CAPACITY_KWH,
+    CHARGE_EFFICIENCY,
+    CHARGE_RATE_SOLAR_KW,
+    DISCHARGE_EFFICIENCY,
+)
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.engine.excess_solar import (
     ExcessSolarEngine,
@@ -420,3 +426,89 @@ class TestNextWindowStart:
         assert next_window_start(now, time(15, 0)) == datetime(
             2026, 12, 11, 15, 0, tzinfo=UTC
         )
+
+
+# --- #1390: window spare energy and the fading load estimate ---
+
+
+class TestWindowSpareKwh:
+    NOW = datetime(2026, 12, 10, 19, 0, tzinfo=UTC)
+
+    @staticmethod
+    def _spare(hours, soc, load_kw, solar_kwh_per_slot=0.0, floor=20.0):
+        from custom_components.localshift.engine.excess_solar import window_spare_kwh
+
+        now = TestWindowSpareKwh.NOW
+        return window_spare_kwh(
+            now,
+            now + timedelta(hours=hours),
+            soc,
+            floor,
+            lambda _slot: load_kw,
+            lambda _slot: solar_kwh_per_slot,
+        )
+
+    def test_covered_by_the_battery(self):
+        spare = self._spare(2, 80.0, 1.0)
+
+        assert spare == pytest.approx(
+            (
+                (0.8 * BATTERY_CAPACITY_KWH - 2 / DISCHARGE_EFFICIENCY)
+                - 0.2 * BATTERY_CAPACITY_KWH
+            )
+            * DISCHARGE_EFFICIENCY,
+            abs=1e-6,
+        )
+
+    def test_short_is_negative_by_the_unmet_energy(self):
+        spare = self._spare(3, 20.0, 1.0)
+
+        assert spare == pytest.approx(-3.0, abs=1e-6)
+
+    def test_solar_surplus_charges_up_to_capacity(self):
+        # 2 kWh per slot of solar against 0.25 kWh of load: the battery fills.
+        spare = self._spare(2, 95.0, 1.0, solar_kwh_per_slot=2.0)
+
+        assert spare == pytest.approx(
+            (BATTERY_CAPACITY_KWH - 0.2 * BATTERY_CAPACITY_KWH) * DISCHARGE_EFFICIENCY,
+            abs=1e-6,
+        )
+
+    def test_charge_is_limited_by_the_charge_rate(self):
+        # 10 kWh per slot is far above the 5 kW charge rate: one slot adds at most
+        # rate * 0.25 h, converted at the charge efficiency.
+        low = self._spare(0.25, 20.0, 0.0, solar_kwh_per_slot=10.0)
+
+        assert low == pytest.approx(
+            CHARGE_RATE_SOLAR_KW * 0.25 * CHARGE_EFFICIENCY * DISCHARGE_EFFICIENCY,
+            abs=1e-6,
+        )
+
+    def test_last_slot_is_cut_to_the_window_end(self):
+        full = self._spare(0.25, 80.0, 4.0)
+        half = self._spare(0.125, 80.0, 4.0)
+
+        gain = half - full
+        assert gain == pytest.approx(0.5, abs=1e-6)
+
+
+class TestWindowLoadFade:
+    NOW = datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
+
+    def test_starts_at_the_recent_load_and_fades_to_the_profile(self):
+        from custom_components.localshift.engine.excess_solar import window_load_kw_at
+
+        load = window_load_kw_at(self.NOW, 6.0, lambda hour: 2.0)
+
+        assert load(self.NOW) == pytest.approx(6.0)
+        assert load(self.NOW + timedelta(hours=1)) == pytest.approx(4.0)
+        assert load(self.NOW + timedelta(hours=6)) == pytest.approx(2.0, abs=0.07)
+
+    def test_a_quiet_hour_fades_up_and_never_goes_negative(self):
+        from custom_components.localshift.engine.excess_solar import window_load_kw_at
+
+        load = window_load_kw_at(self.NOW, 0.0, lambda hour: 2.0)
+
+        assert load(self.NOW) == pytest.approx(0.0)
+        assert load(self.NOW + timedelta(hours=1)) == pytest.approx(1.0)
+        assert load(self.NOW - timedelta(hours=1)) == pytest.approx(0.0)

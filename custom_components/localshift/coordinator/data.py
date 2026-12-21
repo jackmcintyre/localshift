@@ -300,6 +300,12 @@ class CoordinatorData:
     load_shift_recommended_duration_minutes: int = 0  # How long to maintain change
     load_shift_reason: str = ""  # Human-readable explanation
     load_shift_confidence: str = "low"  # low/medium/high
+    # #1390: kWh left above the floor at the demand window's end (negative: short);
+    # None outside the window or when it cannot be computed.
+    load_shift_window_spare_kwh: float | None = None
+    # #1390: REDUCE_LOAD, once set in a window, holds until this time (its end).
+    load_shift_reduce_latched_until: datetime | None = None
+    load_shift_window_short_since: datetime | None = None  # under the margin since
     grid_charge_risk: bool = False  # Current load alone forecast to grid charge
     current_excess_rate_kw: float = 0.0  # Current excess generation rate (Real-time)
 

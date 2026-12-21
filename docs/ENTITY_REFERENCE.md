@@ -4,14 +4,14 @@ Complete reference for all Home Assistant entities provided by the LocalShift in
 
 ## Overview
 
-The integration creates **72 entities** grouped under a single "LocalShift" device:
+The integration creates **73 entities** grouped under a single "LocalShift" device:
 
 | Category | Count | Entity Type |
 |----------|-------|-------------|
 | Sensors | 33 | `sensor` |
 | Binary Sensors | 11 | `binary_sensor` |
 | Switches | 10 | `switch` |
-| Numbers | 14 | `number` |
+| Numbers | 15 | `number` |
 | Selects | 2 | `select` |
 | Buttons | 2 | `button` |
 
@@ -72,6 +72,8 @@ Other Home Assistant automations (a flexible-load queue, climate rules, anything
 |-----------|----------------|---------|
 | `recommended_additional_kw` | kW, rounded to 0.1 | Suggested change in load: positive on `INCREASE_LOAD`, `-1.0` on `REDUCE_LOAD`, `0.0` otherwise. |
 | `recommended_duration_minutes` | minutes | How long the recommendation is expected to hold; `0` when there is no recommendation. |
+| `window_spare_kwh` | float | Inside the demand window: energy left above the minimum SOC at the window's end, negative when short; null outside the window or when it cannot be computed. |
+| `reduce_latched_until` | string | When a latched `REDUCE_LOAD` ends (ISO time), else null. It is read back after a restart so the reduction is not cut short. |
 | `signal_reason` | text | Human-readable explanation. For display only; the wording may change, so do not parse it. |
 | `signal_confidence` | `low`, `medium` or `high` | How much to trust the signal. |
 | `current_excess_rate_kw` | kW, rounded to 0.01 | Solar power currently surplus to the house load. |
@@ -184,6 +186,7 @@ user-facing entities with no category and appear on the main device card.
 | `number.localshift_charge_taper_start` | `localshift_charge_taper_start_pct` | `number` | config |
 | `number.localshift_cheap_price_percentile` | `localshift_cheap_price_percentile` | `number` | config |
 | `number.localshift_max_pre_charge_price` | `localshift_max_pre_charge_price` | `number` | config |
+| `number.localshift_load_shift_window_margin` | `localshift_load_shift_margin_kwh` | `number` | config |
 | `number.localshift_min_cycle_saving` | `localshift_min_cycle_saving` | `number` | config |
 | `number.localshift_min_hold_saving` | `localshift_min_hold_saving` | `number` | config |
 | `number.localshift_minimum_target_soc` | `localshift_minimum_target_soc` | `number` | config |
@@ -1653,6 +1656,25 @@ State: 0.25
 **Example Data:**
 ```
 State: 30.0
+```
+
+---
+
+### 8. number.localshift_load_shift_window_margin
+
+**Purpose:** Inside the demand window, how much energy the battery must still have above the minimum SOC at the window's end before the load-shift signal stops reading `REDUCE_LOAD` (#1390).
+
+| Property | Value |
+|----------|-------|
+| Range | 0-5 kWh |
+| Default | 1 kWh |
+| Unit | kWh |
+
+**How it works:** `sensor.localshift_load_shift_signal` reads `REDUCE_LOAD` in the window only when `window_spare_kwh` is under this margin, else `HOLD`. A higher margin backs off earlier and more often; 0 backs off only once the plan shows an actual shortfall. See `docs/LOAD_SHIFTING_GUIDE.md`.
+
+**Example Data:**
+```
+State: 1.0
 ```
 
 ---

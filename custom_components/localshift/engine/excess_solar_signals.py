@@ -4,23 +4,31 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 
 from ..const import (
     CONF_BATTERY_TARGET,
+    CONF_DEMAND_WINDOW_END,
     CONF_DEMAND_WINDOW_START,
+    CONF_LOAD_SHIFT_MARGIN,
     CONF_MINIMUM_TARGET_SOC,
     DEFAULT_BATTERY_TARGET,
+    DEFAULT_DEMAND_WINDOW_END,
     DEFAULT_DEMAND_WINDOW_START,
+    DEFAULT_LOAD_SHIFT_MARGIN,
     DEFAULT_MINIMUM_TARGET_SOC,
 )
 from ..coordinator.data import CoordinatorData
+from ..forecast.solar import get_solar_for_15min_slot, solcast_span
 from .excess_solar import (
+    WINDOW_MAX_SPAN,
     floor_kw,
     next_window_start,
     plan_grid_charge_before_window,
+    window_load_kw_at,
+    window_spare_kwh,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -167,6 +175,23 @@ class ExcessSolarSignalsEngine:
             // 60
         )
 
+        window_end = None
+        spare_kwh = None
+        if data.demand_window_active:
+            window_end = self._window_end(data, now_dt)
+            spare_kwh = self._window_spare_kwh(
+                data=data,
+                now_dt=now_dt,
+                window_end=window_end,
+                all_solcast=all_solcast,
+                hourly_avg_kw=hourly_avg_kw,
+                recent_load_kw=recent_load_kw,
+                floor_pct=min_soc_pct,
+            )
+        data.load_shift_window_spare_kwh = (
+            round(spare_kwh, 2) if spare_kwh is not None else None
+        )
+
         signal, recommended_kw, duration, reason, confidence = (
             self._compute_load_shift_signal(
                 data=data,
@@ -179,6 +204,13 @@ class ExcessSolarSignalsEngine:
                 plan_grid_charge=plan_grid_charge,
                 plan_shortfall_charge=plan_shortfall_charge,
                 now=now_dt,
+                window_spare_kwh=spare_kwh,
+                window_end=window_end,
+                window_margin_kwh=float(
+                    self.entry.options.get(
+                        CONF_LOAD_SHIFT_MARGIN, DEFAULT_LOAD_SHIFT_MARGIN
+                    )
+                ),
             )
         )
         # An INCREASE_LOAD recommendation is also bounded by the energy left over
@@ -221,3 +253,84 @@ class ExcessSolarSignalsEngine:
             data.safe_additional_load_kw,
             data.excess_solar_next_2h_kwh,
         )
+
+    def _window_end(self, data: CoordinatorData, now_dt: datetime) -> datetime | None:
+        """When the active demand window ends: the plan's last window slot, else the clock.
+
+        None when the plan has no window slot and the clock end has already passed
+        (a window that runs past midnight with no plan): the answer is unknown,
+        not a walk to tomorrow.
+        """
+        # The plan block the window is in: contiguous window slots that have
+        # started and not yet all ended. A later block is a future window, not this.
+        block_start: datetime | None = None
+        end: datetime | None = None
+        for decision in data.optimizer_decisions:
+            if not decision.get("is_demand_window"):
+                if (
+                    end is not None
+                    and block_start is not None
+                    and block_start <= now_dt
+                ):
+                    break
+                block_start = end = None
+                continue
+            try:
+                start = datetime.fromisoformat(decision["timestamp_iso"])
+                slot_end = start + timedelta(
+                    minutes=decision.get("slot_interval_minutes") or 0
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+            if slot_end > now_dt:
+                block_start = start if block_start is None else block_start
+                end = slot_end
+        if end is not None and block_start is not None and block_start <= now_dt:
+            return end if end - now_dt <= WINDOW_MAX_SPAN else None
+        end_time = self._parse_time_option(
+            CONF_DEMAND_WINDOW_END, DEFAULT_DEMAND_WINDOW_END
+        )
+        clock_end = now_dt.replace(
+            hour=end_time.hour, minute=end_time.minute, second=0, microsecond=0
+        )
+        if not now_dt < clock_end <= now_dt + WINDOW_MAX_SPAN:
+            return None
+        return clock_end
+
+    @staticmethod
+    def _window_spare_kwh(
+        data: CoordinatorData,
+        now_dt: datetime,
+        window_end: datetime | None,
+        all_solcast: list[dict],
+        hourly_avg_kw: dict[int, float],
+        recent_load_kw: float,
+        floor_pct: float,
+    ) -> float | None:
+        """Spare energy at the window's end (negative when short); None if unknown."""
+        if window_end is None or not data.solcast_today:
+            return None
+        if not hourly_avg_kw or recent_load_kw <= 0:
+            return None
+        if not data.soc_available or data.soc is None:
+            return None
+        # A forecast that stops short of the window reads as no sun, which would
+        # arm the signal on a stale feed.
+        span = solcast_span(all_solcast)
+        if span is None or span[0] > now_dt or span[1] < window_end:
+            return None
+        try:
+            return window_spare_kwh(
+                now=now_dt,
+                window_end=window_end,
+                soc_pct=data.soc,
+                floor_pct=floor_pct,
+                load_kw_at=window_load_kw_at(
+                    now_dt,
+                    recent_load_kw,
+                    lambda hour: hourly_avg_kw.get(hour, recent_load_kw),
+                ),
+                solar_kwh_at=lambda slot: get_solar_for_15min_slot(all_solcast, slot),
+            )
+        except (TypeError, ValueError, ArithmeticError):
+            return None
