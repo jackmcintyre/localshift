@@ -43,6 +43,9 @@ WINDOW_SLOT_MINUTES = 15
 # noisy reading, or several computes of the same input, must not hold the signal
 # for the rest of the window.
 WINDOW_CONFIRM_MINUTES = 10
+# A window end, or a shortfall first seen, further than this from now belongs to a
+# different window: the answer is unknown, not a walk (or a confirmation) across it.
+WINDOW_MAX_SPAN = timedelta(hours=12)
 WINDOW_CONFIRMING_REASON = "Demand window active - the plan looks short, confirming"
 
 
@@ -652,11 +655,12 @@ class ExcessSolarEngine:
         if spare_kwh >= margin_kwh:
             data.load_shift_window_short_since = None
             return "HOLD", 0.0, 0, WINDOW_COVERED_REASON, "high"
-        if data.load_shift_window_short_since is None:
-            data.load_shift_window_short_since = now
-        if now - data.load_shift_window_short_since < timedelta(
-            minutes=WINDOW_CONFIRM_MINUTES
-        ):
+        since = data.load_shift_window_short_since
+        if since is None or not timedelta(0) <= now - since <= WINDOW_MAX_SPAN:
+            # none yet, or left over from an earlier window (a manual override
+            # skips the signals, so nothing reset it in between)
+            data.load_shift_window_short_since = since = now
+        if now - since < timedelta(minutes=WINDOW_CONFIRM_MINUTES):
             return "HOLD", 0.0, 0, WINDOW_CONFIRMING_REASON, "high"
         data.load_shift_reduce_latched_until = window_end
         return (

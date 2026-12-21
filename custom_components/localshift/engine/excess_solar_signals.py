@@ -23,6 +23,7 @@ from ..const import (
 from ..coordinator.data import CoordinatorData
 from ..forecast.solar import get_solar_for_15min_slot, solcast_span
 from .excess_solar import (
+    WINDOW_MAX_SPAN,
     floor_kw,
     next_window_start,
     plan_grid_charge_before_window,
@@ -31,9 +32,6 @@ from .excess_solar import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-# A window end further off than this is a different window, so the answer is unknown.
-MAX_WINDOW_AHEAD = timedelta(hours=12)
 
 
 class ExcessSolarSignalsEngine:
@@ -288,14 +286,16 @@ class ExcessSolarSignalsEngine:
                 block_start = start if block_start is None else block_start
                 end = slot_end
         if end is not None and block_start is not None and block_start <= now_dt:
-            return end if end - now_dt <= MAX_WINDOW_AHEAD else None
+            return end if end - now_dt <= WINDOW_MAX_SPAN else None
         end_time = self._parse_time_option(
             CONF_DEMAND_WINDOW_END, DEFAULT_DEMAND_WINDOW_END
         )
         clock_end = now_dt.replace(
             hour=end_time.hour, minute=end_time.minute, second=0, microsecond=0
         )
-        return clock_end if clock_end > now_dt else None
+        if not now_dt < clock_end <= now_dt + WINDOW_MAX_SPAN:
+            return None
+        return clock_end
 
     @staticmethod
     def _window_spare_kwh(

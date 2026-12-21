@@ -669,6 +669,38 @@ class TestDemandWindowSignal:
         assert data.load_shift_signal == "HOLD"
         assert data.load_shift_window_spare_kwh is None
 
+    def test_a_far_off_clock_end_is_unknown(self, short_window):
+        """Active at 03:00 with no plan: the 22:00 end is 19 h away, not this window's."""
+        early = datetime(2026, 12, 10, 3, 0, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+
+        data = short_window(
+            now=early, soc=30.0, solcast_today=_dark_forecast("00:00", 48)
+        )
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh is None
+        assert data.load_shift_reduce_latched_until is None
+
+    def test_a_shortfall_left_over_from_an_earlier_window_restarts(self, window):
+        """A manual override skips the signals, so nothing reset the clock between."""
+        data = CoordinatorData()
+        data.load_shift_window_short_since = EVENING - timedelta(days=1)
+
+        window(data=data, soc=30.0)
+
+        assert data.load_shift_signal == "HOLD"
+        assert "confirming" in data.load_shift_reason
+        assert data.load_shift_reduce_latched_until is None
+        assert data.load_shift_window_short_since == EVENING
+
+    def test_a_shortfall_dated_in_the_future_restarts(self, window):
+        data = CoordinatorData()
+        data.load_shift_window_short_since = EVENING + timedelta(hours=1)
+
+        window(data=data, soc=30.0)
+
+        assert data.load_shift_window_short_since == EVENING
+
     def test_a_late_window_with_no_plan_is_hold(self, short_window):
         """Past the clock end with no plan slot the end is unknown, not tomorrow's."""
         late = datetime(2026, 12, 10, 22, 30, tzinfo=dt_util.DEFAULT_TIME_ZONE)
