@@ -112,7 +112,10 @@ def _rig(plan_mode: BatteryMode):
     coordinator = LocalShiftCoordinator(hass, entry)
     powerwall = _Powerwall()
     controller = BatteryController(
-        hass, coordinator.get_entity_id, coordinator.get_option
+        hass,
+        coordinator.get_entity_id,
+        coordinator.get_option,
+        get_dry_run=lambda: coordinator.get_switch_state(SWITCH_DRY_RUN),
     )
     controller._service_client = powerwall
     controller._validator = powerwall
@@ -337,3 +340,31 @@ async def test_dry_run_turned_on_while_a_pick_waits_writes_nothing() -> None:
     await automated
 
     assert powerwall.writes == writes_before  # nothing written after Dry Run on
+
+
+# --- Issue #1374: Dry Run turned on mid-recipe stops the remaining writes ----
+
+
+async def test_dry_run_turned_on_mid_recipe_writes_nothing_further() -> None:
+    coordinator, machine, powerwall, _select, _switch, notifications = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    powerwall.hold_reserve_100 = asyncio.Event()
+    automated = asyncio.create_task(coordinator._evaluate_state_machine())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    before = list(powerwall.writes)
+    assert before  # the recipe is mid-write
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+    powerwall.hold_reserve_100.set()
+    await automated
+    for _ in range(3):
+        _sync_data_from_hardware(coordinator, powerwall)
+        await coordinator._evaluate_state_machine()
+
+    # The call already in flight when Dry Run went on completes (it cannot be
+    # recalled); no step after it lands.
+    assert powerwall.writes == [*before, ("backup_reserve", 100)]
+    assert powerwall.hw["operation_mode"] != "backup"
+    notifications.send_transition_failed_notification.assert_not_called()
+    assert machine._pending_retry_mode is None

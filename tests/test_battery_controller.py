@@ -1454,3 +1454,62 @@ def test_planner_and_controller_read_the_same_fresh_soc(
         ("sensor.tesla_powerwall_soc",),
         ("sensor.tesla_powerwall_soc",),
     ]
+
+
+class TestDryRunMidRecipe:
+    """Issue #1374: a recipe re-reads Dry Run before each write."""
+
+    @pytest.mark.asyncio
+    async def test_reserve_retry_is_skipped_once_dry_run_is_on(
+        self, mock_hass, mock_get_entity_id
+    ):
+        dry = {"on": False}
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: dry["on"]
+        )
+        controller._service_client.set_backup_reserve = AsyncMock(return_value=True)
+
+        assert await controller._retry_reserve_write(100) is True
+        dry["on"] = True
+        assert await controller._retry_reserve_write(100) is False
+        controller._service_client.set_backup_reserve.assert_awaited_once_with(100)
+
+    @pytest.mark.asyncio
+    async def test_steps_stop_when_dry_run_goes_on_between_them(
+        self, mock_hass, mock_get_entity_id
+    ):
+        from custom_components.localshift.integration.controller import (
+            TransitionExpectation,
+            TransitionRecipe,
+            TransitionStep,
+        )
+
+        dry = {"on": False}
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: dry["on"]
+        )
+        ran: list[int] = []
+
+        async def first() -> bool:
+            ran.append(1)
+            dry["on"] = True
+            return True
+
+        async def second() -> bool:
+            ran.append(2)
+            return True
+
+        recipe = TransitionRecipe(
+            name="t",
+            steps=(TransitionStep(first, "f1"), TransitionStep(second, "f2")),
+            expectation=TransitionExpectation(
+                operation_mode="self_consumption", backup_reserve=10
+            ),
+        )
+        assert await controller._run_transition(recipe) is False
+        assert ran == [1]
+
+    def test_unwired_controller_never_reads_dry_run_on(
+        self, mock_hass, mock_get_entity_id
+    ):
+        assert BatteryController(mock_hass, mock_get_entity_id)._dry_run_now() is False

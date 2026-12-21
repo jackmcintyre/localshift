@@ -355,7 +355,10 @@ class LocalShiftCoordinator:
             EVENT_HOMEASSISTANT_STOP, self._handle_homeassistant_stop
         )
         self._battery_controller = BatteryController(
-            self.hass, self.get_entity_id, get_option_func=self.get_option
+            self.hass,
+            self.get_entity_id,
+            get_option_func=self.get_option,
+            get_dry_run=lambda: self.get_switch_state("dry_run"),
         )
         self._notification_service = NotificationService(
             self.hass, self.entry, self.get_entity_id, self.get_switch_state

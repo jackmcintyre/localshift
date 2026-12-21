@@ -85,6 +85,7 @@ class BatteryController:
         hass: HomeAssistant,
         get_entity_id_func: callable,
         get_option_func: Callable[[str, Any], Any] | None = None,
+        get_dry_run: Callable[[], bool] | None = None,
     ) -> None:
         """Initialize the battery controller.
 
@@ -95,11 +96,15 @@ class BatteryController:
                 key (mirrors the state machine's ``_get_option``). Used to read
                 ``minimum_target_soc`` correctly — it is an option, not a data
                 entity, so the entity-id lookup always returned "" (Issue #894).
+            get_dry_run: Optional function reading the Dry Run switch. A recipe
+                re-reads it before each write, so turning Dry Run on stops the
+                remaining writes (Issue #1374).
 
         """
         self.hass = hass
         self._get_entity_id = get_entity_id_func
         self._get_option = get_option_func
+        self._get_dry_run = get_dry_run
         self._service_client = PowerwallServiceClient(hass, get_entity_id_func)
         self._validator = TransitionValidator(hass, get_entity_id_func)
 
@@ -120,6 +125,16 @@ class BatteryController:
         """
         return read_fresh_soc(self.hass, self._get_entity_id)
 
+    def _dry_run_now(self) -> bool:
+        """Whether the Dry Run switch is on right now (False when not wired)."""
+        return self._get_dry_run is not None and bool(self._get_dry_run())
+
+    async def _retry_reserve_write(self, reserve: float | int) -> bool:
+        """The validator's reserve re-write, skipped once Dry Run is on (#1374)."""
+        if self._dry_run_now():
+            return False
+        return await self._service_client.set_backup_reserve(reserve)
+
     async def _run_transition(
         self, recipe: TransitionRecipe, data: CoordinatorData | None = None
     ) -> bool:
@@ -136,6 +151,15 @@ class BatteryController:
 
         """
         for step in recipe.steps:
+            if self._dry_run_now():
+                # Issue #1374: Dry Run went on mid-recipe. The steps already written
+                # stay (a call cannot be unsent); no further write lands, and the
+                # recipe is not a success.
+                _LOGGER.warning(
+                    "Dry Run turned on mid-transition (%s): remaining steps skipped",
+                    recipe.name,
+                )
+                return False
             if not await step.action():
                 if not step.required:
                     _LOGGER.warning(step.failure_message)
@@ -152,7 +176,7 @@ class BatteryController:
             expected_export_mode=recipe.expectation.export_mode,
             expected_grid_charging_allowed=recipe.expectation.grid_charging_allowed,
             timeout=recipe.expectation.timeout,
-            retry_reserve_write=self._service_client.set_backup_reserve,
+            retry_reserve_write=self._retry_reserve_write,
         ):
             if recipe.on_validation_failure:
                 recipe.on_validation_failure()
