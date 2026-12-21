@@ -22,7 +22,7 @@ from custom_components.localshift.const import (
 )
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.engine.excess_solar import (
-    WINDOW_CONFIRM_CYCLES,
+    WINDOW_CONFIRM_MINUTES,
     ExcessSolarEngine,
 )
 from custom_components.localshift.engine.excess_solar_signals import (
@@ -385,12 +385,17 @@ def _dark_forecast(first: str = "19:00", slots: int = 6) -> list[dict]:
 
 @pytest.fixture
 def short_window(window):
-    """Run the window path for the cycles it takes to confirm a shortfall."""
+    """Run the window path from the first short cycle to the confirmation time."""
 
-    def run(cycles: int = WINDOW_CONFIRM_CYCLES, **kwargs):
+    def run(**kwargs):
         data = CoordinatorData()
-        for _ in range(cycles):
-            window(data=data, **kwargs)
+        first = kwargs.pop("now", EVENING)
+        window(data=data, now=first, **kwargs)
+        window(
+            data=data,
+            now=first + timedelta(minutes=WINDOW_CONFIRM_MINUTES),
+            **kwargs,
+        )
         return data
 
     return run
@@ -444,7 +449,10 @@ class TestDemandWindowSignal:
         assert data.load_shift_signal == "REDUCE_LOAD"
         assert data.load_shift_window_spare_kwh < 0
         assert "under the 1.0 kWh margin" in data.load_shift_reason
-        assert data.load_shift_recommended_duration_minutes == 180
+        # counted from the cycle that confirmed it, 10 minutes after the first
+        assert (
+            data.load_shift_recommended_duration_minutes == 180 - WINDOW_CONFIRM_MINUTES
+        )
         assert data.load_shift_reduce_latched_until == WINDOW_END
 
     def test_margin_decides_the_edge(self, short_window, computation_engine):
@@ -455,38 +463,45 @@ class TestDemandWindowSignal:
         assert short_window(soc=47.3).load_shift_signal == "HOLD"
 
     def test_a_short_plan_must_persist_before_it_latches(self, window):
-        """One noisy cycle must not hold REDUCE_LOAD for the rest of the window."""
+        """Repeated computes of one input, or one noisy reading, do not latch."""
         data = CoordinatorData()
-        for _ in range(WINDOW_CONFIRM_CYCLES - 1):
-            window(data=data, soc=30.0)
+        for minutes in (0, 0, 1, WINDOW_CONFIRM_MINUTES - 1):
+            window(data=data, soc=30.0, now=EVENING + timedelta(minutes=minutes))
             assert data.load_shift_signal == "HOLD"
             assert "confirming" in data.load_shift_reason
             assert data.load_shift_reduce_latched_until is None
 
-        window(data=data, soc=30.0)
+        window(
+            data=data,
+            soc=30.0,
+            now=EVENING + timedelta(minutes=WINDOW_CONFIRM_MINUTES),
+        )
 
         assert data.load_shift_signal == "REDUCE_LOAD"
         assert data.load_shift_reduce_latched_until == WINDOW_END
 
     def test_a_covered_cycle_restarts_the_confirmation(self, window):
         data = CoordinatorData()
-        for _ in range(WINDOW_CONFIRM_CYCLES - 1):
-            window(data=data, soc=30.0)
-        window(data=data, soc=80.0)
-        assert data.load_shift_window_short_cycles == 0
-
         window(data=data, soc=30.0)
+        window(data=data, soc=80.0, now=EVENING + timedelta(minutes=5))
+        assert data.load_shift_window_short_since is None
+
+        window(data=data, soc=30.0, now=EVENING + timedelta(minutes=10))
 
         assert data.load_shift_signal == "HOLD"
         assert data.load_shift_reduce_latched_until is None
 
     def test_an_unknown_cycle_restarts_the_confirmation(self, window):
         data = CoordinatorData()
-        for _ in range(WINDOW_CONFIRM_CYCLES - 1):
-            window(data=data, soc=30.0)
-        window(data=data, soc=30.0, solcast_today=[])
-
         window(data=data, soc=30.0)
+        window(
+            data=data,
+            soc=30.0,
+            solcast_today=[],
+            now=EVENING + timedelta(minutes=5),
+        )
+
+        window(data=data, soc=30.0, now=EVENING + timedelta(minutes=10))
 
         assert data.load_shift_signal == "HOLD"
         assert data.load_shift_reduce_latched_until is None
@@ -624,6 +639,36 @@ class TestDemandWindowSignal:
             window(soc=80.0).load_shift_window_spare_kwh + 2.0, abs=0.1
         )
 
+    def test_an_overrun_past_the_plans_last_window_block_is_hold(self, short_window):
+        """Only tomorrow's window is left in the plan: that is not this window's end."""
+        tomorrow = EVENING + timedelta(days=1)
+        late = datetime(2026, 12, 10, 22, 30, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+
+        data = short_window(
+            now=late,
+            soc=30.0,
+            solcast_today=_dark_forecast("22:00"),
+            optimizer_decisions=[
+                *_window_plan(EVENING - timedelta(hours=2), 8),
+                *_window_plan(tomorrow, 4),
+            ],
+        )
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh is None
+        assert data.load_shift_reduce_latched_until is None
+
+    def test_a_far_off_plan_end_is_unknown(self, short_window):
+        """An end more than 12 h away is a different window."""
+        data = short_window(
+            soc=30.0,
+            solcast_today=_dark_forecast(slots=48),
+            optimizer_decisions=_window_plan(EVENING, 4 * 13),
+        )
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh is None
+
     def test_a_late_window_with_no_plan_is_hold(self, short_window):
         """Past the clock end with no plan slot the end is unknown, not tomorrow's."""
         late = datetime(2026, 12, 10, 22, 30, tzinfo=dt_util.DEFAULT_TIME_ZONE)
@@ -640,10 +685,13 @@ class TestWindowSignalDirect:
         data = CoordinatorData()
         end = datetime.now(tz=UTC) + timedelta(hours=2)
 
-        for _ in range(WINDOW_CONFIRM_CYCLES):
-            signal, kw, _, _, _ = ExcessSolarEngine._window_signal(
-                data, None, -1.0, end, 1.0
-            )
+        ExcessSolarEngine._window_signal(data, None, -1.0, end, 1.0)
+        later = datetime.now(tz=UTC) + timedelta(
+            minutes=WINDOW_CONFIRM_MINUTES, seconds=5
+        )
+        signal, kw, _, _, _ = ExcessSolarEngine._window_signal(
+            data, later, -1.0, end, 1.0
+        )
 
         assert (signal, kw) == ("REDUCE_LOAD", -1.0)
         assert data.load_shift_reduce_latched_until == end

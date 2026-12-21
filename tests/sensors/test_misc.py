@@ -200,6 +200,24 @@ class TestLoadShiftSignalSensor:
 
         assert (data.load_shift_reduce_latched_until == future) is restored
 
+    async def test_an_expired_latch_is_not_restored(self):
+        expired = dt_util.now() - timedelta(minutes=1)
+        mock_coordinator, data = create_mock_coordinator_with_data(
+            load_shift_reduce_latched_until=None
+        )
+        sensor = LoadShiftSignalSensor(mock_coordinator, MagicMock())
+        sensor.async_get_last_state = AsyncMock(
+            return_value=SimpleNamespace(
+                state="REDUCE_LOAD",
+                attributes={"reduce_latched_until": expired.isoformat()},
+            )
+        )
+
+        with patch.object(RestoreEntity, "async_added_to_hass", AsyncMock()):
+            await sensor.async_added_to_hass()
+
+        assert data.load_shift_reduce_latched_until is None
+
     async def test_nothing_to_restore_on_a_first_start(self):
         mock_coordinator, data = create_mock_coordinator_with_data(
             load_shift_reduce_latched_until=None

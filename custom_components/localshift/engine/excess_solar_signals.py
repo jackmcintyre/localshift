@@ -32,6 +32,9 @@ from .excess_solar import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# A window end further off than this is a different window, so the answer is unknown.
+MAX_WINDOW_AHEAD = timedelta(hours=12)
+
 
 class ExcessSolarSignalsEngine:
     """Compute high-level excess-solar load-shifting signals."""
@@ -260,11 +263,19 @@ class ExcessSolarSignalsEngine:
         (a window that runs past midnight with no plan): the answer is unknown,
         not a walk to tomorrow.
         """
-        end = None
+        # The plan block the window is in: contiguous window slots that have
+        # started and not yet all ended. A later block is a future window, not this.
+        block_start: datetime | None = None
+        end: datetime | None = None
         for decision in data.optimizer_decisions:
             if not decision.get("is_demand_window"):
-                if end is not None:
+                if (
+                    end is not None
+                    and block_start is not None
+                    and block_start <= now_dt
+                ):
                     break
+                block_start = end = None
                 continue
             try:
                 start = datetime.fromisoformat(decision["timestamp_iso"])
@@ -274,9 +285,10 @@ class ExcessSolarSignalsEngine:
             except (KeyError, TypeError, ValueError):
                 continue
             if slot_end > now_dt:
+                block_start = start if block_start is None else block_start
                 end = slot_end
-        if end is not None:
-            return end
+        if end is not None and block_start is not None and block_start <= now_dt:
+            return end if end - now_dt <= MAX_WINDOW_AHEAD else None
         end_time = self._parse_time_option(
             CONF_DEMAND_WINDOW_END, DEFAULT_DEMAND_WINDOW_END
         )

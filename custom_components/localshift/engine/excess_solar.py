@@ -39,9 +39,10 @@ WINDOW_HOLD_REASON = "Demand window active - maintain current loads"
 WINDOW_COVERED_REASON = "Demand window active - the plan covers the window"
 
 WINDOW_SLOT_MINUTES = 15
-# Consecutive cycles under the margin before REDUCE_LOAD latches: one noisy
-# reading must not hold the signal for the rest of the window.
-WINDOW_CONFIRM_CYCLES = 3
+# The plan must stay under the margin this long before REDUCE_LOAD latches: one
+# noisy reading, or several computes of the same input, must not hold the signal
+# for the rest of the window.
+WINDOW_CONFIRM_MINUTES = 10
 WINDOW_CONFIRMING_REASON = "Demand window active - the plan looks short, confirming"
 
 
@@ -646,13 +647,16 @@ class ExcessSolarEngine:
             )
         data.load_shift_reduce_latched_until = None
         if spare_kwh is None or window_end is None:
-            data.load_shift_window_short_cycles = 0
+            data.load_shift_window_short_since = None
             return "HOLD", 0.0, 0, WINDOW_HOLD_REASON, "high"
         if spare_kwh >= margin_kwh:
-            data.load_shift_window_short_cycles = 0
+            data.load_shift_window_short_since = None
             return "HOLD", 0.0, 0, WINDOW_COVERED_REASON, "high"
-        data.load_shift_window_short_cycles += 1
-        if data.load_shift_window_short_cycles < WINDOW_CONFIRM_CYCLES:
+        if data.load_shift_window_short_since is None:
+            data.load_shift_window_short_since = now
+        if now - data.load_shift_window_short_since < timedelta(
+            minutes=WINDOW_CONFIRM_MINUTES
+        ):
             return "HOLD", 0.0, 0, WINDOW_CONFIRMING_REASON, "high"
         data.load_shift_reduce_latched_until = window_end
         return (
@@ -712,7 +716,7 @@ class ExcessSolarEngine:
                 data, now, window_spare_kwh, window_end, window_margin_kwh
             )
         data.load_shift_reduce_latched_until = None
-        data.load_shift_window_short_cycles = 0
+        data.load_shift_window_short_since = None
 
         if data.manual_override:
             return "HOLD", 0.0, 0, "Manual override active", "high"
