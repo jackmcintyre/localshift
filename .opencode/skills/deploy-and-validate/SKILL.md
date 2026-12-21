@@ -22,8 +22,10 @@ deploy LocalShift, never run `deploy.sh` or a rollback, and never restart HA.**
    check the deployer reports the failure. It does not restore the previous
    files automatically yet: restoring is a human step for now. If a PR
    intentionally changes a config option the check reports, declare the change
-   in `deploy/expected-changes.json` (`"KEY": {"old": ..., "new": ...}` under
-   `config_options`) so the check treats it as expected.
+   in `custom_components/localshift/expected-changes.json` (`"KEY": {"old": ..., "new": ...}`
+   under `config_options`, plus `"expires": "YYYY-MM-DD"` a few days ahead) so the check
+   treats it as expected. The file ships with the integration; an expired declaration is
+   ignored, so clear it after the ship.
 
 So approving a LocalShift PR means "live at the next HA restart once the pull
 deployer has shipped it".

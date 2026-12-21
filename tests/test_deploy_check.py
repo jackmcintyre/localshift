@@ -7,7 +7,11 @@ breaking exactly one thing fails exactly that check.
 import copy
 import json
 import os
+import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -482,6 +486,7 @@ def test_load_expected_changes(tmp_path):
         tmp_path,
         {
             "_readme": "ignored",
+            "expires": (dc.date.today() + timedelta(days=3)).isoformat(),
             "config_options": {
                 "pricing_source": {"old": "amber", "new": "amber_express"},
                 "battery_target": {"old": 95.0, "new": None},
@@ -511,13 +516,12 @@ def test_malformed_expected_changes_is_refused(tmp_path, payload):
 
 
 def test_repo_expected_changes_file_is_valid():
-    # The deployer runs the check from its checkout of main: the committed file
-    # sits next to the script's repo root and must always parse.
-    assert dc.EXPECTED_CHANGES_FILE.is_file()
-    assert dc.EXPECTED_CHANGES_FILE.parent.parent == (
-        dc.Path(dc.__file__).resolve().parent.parent
-    )
-    dc.load_expected_changes(dc.EXPECTED_CHANGES_FILE)
+    # The file ships inside the integration (#1301) and must always parse.
+    path = dc.expected_changes_path()
+    assert path.is_file()
+    assert path.parent.name == "localshift"
+    assert path.parent.parent.name == "custom_components"
+    dc.load_expected_changes(path)
 
 
 @pytest.mark.parametrize(
@@ -934,7 +938,9 @@ def test_main_reads_expected_changes_and_allow_flag(tmp_path, capsys, monkeypatc
     ]
 
     # Nothing declared (no file): the readout change fails.
-    monkeypatch.setattr(dc, "EXPECTED_CHANGES_FILE", tmp_path / "none.json")
+    monkeypatch.setattr(
+        dc, "expected_changes_path", lambda _c=None: tmp_path / "none.json"
+    )
     assert dc.main(base) == 1
     assert "FAIL  config_options identical" in capsys.readouterr().out
 
@@ -947,23 +953,25 @@ def test_main_reads_expected_changes_and_allow_flag(tmp_path, capsys, monkeypatc
     declared = _write_expected(
         tmp_path,
         {
+            "expires": (dc.date.today() + timedelta(days=3)).isoformat(),
             "config_options": {
                 "pricing_source": {"old": "amber", "new": "amber_express"}
-            }
+            },
         },
     )
-    monkeypatch.setattr(dc, "EXPECTED_CHANGES_FILE", declared)
+    monkeypatch.setattr(dc, "expected_changes_path", lambda _c=None: declared)
     assert dc.main(base) == 0
     out = capsys.readouterr().out
     assert "PASS  entity health" in out
     assert "expected: pricing_source 'amber'->'amber_express'" in out
 
-    # A broken declaration file is a usage error, not a verdict.
+    # A broken declaration declares nothing: a NOTE and an ordinary verdict, not
+    # a usage error (exit 2 would hold the ship that carries the fix).
     _write_expected(tmp_path, "{not json")
-    with pytest.raises(SystemExit) as usage:
-        dc.main(base)
-    assert usage.value.code == 2
-    assert "expected-changes" in capsys.readouterr().err
+    assert dc.main(base) == 1
+    out = capsys.readouterr().out
+    assert "NOTE  ignoring expected-changes.json" in out
+    assert "FAIL  config_options identical" in out
 
 
 def _health(ents, statuses: dict[str, str]):
@@ -2050,3 +2058,170 @@ def test_preflight_passes_once_the_charge_has_ended():
         dc.BATTERY_MODE: "self_consumption",
     })
     assert _failed(dc.preflight(ents, now)) == []
+
+
+# --- #1301: the declaration travels with the integration --------------------
+
+
+def _container(tmp_path, declaration, *, unchanged=False):
+    """Lay files out as the deployer's container has them.
+
+    localshift.sh copies deploy_check.py and ha_entity_dump.py (only) into
+    <config>/.deploy/localshift/tools and runs them there; the integration,
+    with whatever ships in it, sits in <config>/custom_components/localshift.
+    There is no repo, no deploy/ folder and no scripts/ next to the tools.
+    """
+    config = tmp_path / "config"
+    tools = config / ".deploy" / "localshift" / "tools"
+    tools.mkdir(parents=True)
+    scripts = Path(dc.__file__).resolve().parent
+    for name in ("deploy_check.py", "ha_entity_dump.py"):
+        shutil.copy(scripts / name, tools / name)
+    component = config / "custom_components" / "localshift"
+    component.mkdir(parents=True)
+    if declaration is not None:
+        (component / "expected-changes.json").write_text(json.dumps(declaration))
+
+    def write(name, ents):
+        path = tmp_path / name
+        path.write_text(
+            json.dumps({
+                "meta": {},
+                "groups": {"g": [{"entity_id": eid, **e} for eid, e in ents.items()]},
+            })
+        )
+        return path
+
+    before_ents, after_ents = _e4c166f_pair()
+    if unchanged:
+        after_ents = before_ents
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    log = tmp_path / "ha.log"
+    ls = "[custom_components.localshift.engine.optimizer_facade]"
+    log.write_text(
+        "\n".join(
+            f"{stamp}.000 INFO (MainThread) {ls} Pre-charge decision: x"
+            for _ in range(2)
+        )
+    )
+    return [
+        sys.executable,
+        str(tools / "deploy_check.py"),
+        "--before",
+        str(write("before.json", before_ents)),
+        "--after",
+        str(write("after.json", after_ents)),
+        "--log",
+        str(log),
+    ]
+
+
+def _declaration(days_ahead: int) -> dict:
+    return {
+        "expires": (dc.date.today() + timedelta(days=days_ahead)).isoformat(),
+        "config_options": {"pricing_source": {"old": "amber", "new": "amber_express"}},
+    }
+
+
+def _config_line(run) -> str:
+    return next(
+        ln for ln in run.stdout.splitlines() if "config_options identical" in ln
+    )
+
+
+def test_a_declared_change_passes_from_the_deployers_tools_folder(tmp_path):
+    run = subprocess.run(  # noqa: S603
+        _container(tmp_path, _declaration(3)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    line = _config_line(run)
+    assert line.startswith("PASS") and "expected: pricing_source" in line, line
+    assert run.returncode == 0, run.stdout
+
+
+def test_an_undeclared_change_fails_from_the_deployers_tools_folder(tmp_path):
+    run = subprocess.run(  # noqa: S603
+        _container(tmp_path, None), capture_output=True, text=True, check=False
+    )
+    assert _config_line(run).startswith("FAIL")
+    assert run.returncode == 1
+
+
+def test_a_stale_declaration_fails_from_the_deployers_tools_folder(tmp_path):
+    """A declaration left behind from an earlier ship must not hide this change."""
+    run = subprocess.run(  # noqa: S603
+        _container(tmp_path, _declaration(-1)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert _config_line(run).startswith("FAIL")
+    assert "expired" in run.stdout
+    assert run.returncode == 1
+
+
+def _bad_declarations() -> dict[str, object]:
+    no_expiry = _declaration(3)
+    del no_expiry["expires"]
+    return {
+        "malformed": "{not json",
+        "not-an-object": "[]",
+        "no-expiry": no_expiry,
+        "bad-date": {**_declaration(3), "expires": "soon"},
+        "too-far-out": _declaration(dc.MAX_EXPIRY_DAYS + 1),
+    }
+
+
+@pytest.mark.parametrize("name", list(_bad_declarations()))
+def test_an_unusable_declaration_declares_nothing_and_never_exits_2(tmp_path, name):
+    """Exit 2 holds the ship, and the commit that fixes the file could not ship."""
+    declaration = _bad_declarations()[name]
+
+    def run(sub, **kwargs):
+        cmd = _container(tmp_path / sub, None, **kwargs)
+        component = tmp_path / sub / "config" / "custom_components" / "localshift"
+        (component / "expected-changes.json").write_text(
+            declaration if isinstance(declaration, str) else json.dumps(declaration)
+        )
+        return subprocess.run(  # noqa: S603
+            cmd, capture_output=True, text=True, check=False
+        )
+
+    changed = run("changed")
+    assert changed.returncode == 1, changed.stdout
+    assert "NOTE  ignoring expected-changes.json" in changed.stdout
+    assert _config_line(changed).startswith("FAIL")
+
+    unchanged = run("unchanged", unchanged=True)
+    assert unchanged.returncode == 0, unchanged.stdout
+    assert "NOTE  ignoring expected-changes.json" in unchanged.stdout
+
+
+def test_an_expiry_inside_the_cap_is_accepted(tmp_path):
+    run = subprocess.run(  # noqa: S603
+        _container(tmp_path, _declaration(dc.MAX_EXPIRY_DAYS)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "expected: pricing_source" in _config_line(run)
+
+
+def test_the_component_dir_argument_names_the_declaration(tmp_path):
+    """The file sits where neither the repo nor the tools layout can reach it."""
+    cmd = _container(tmp_path, None)
+    shipped = tmp_path / "elsewhere" / "localshift"
+    shipped.mkdir(parents=True)
+    (shipped / "expected-changes.json").write_text(json.dumps(_declaration(3)))
+
+    def run(*extra):
+        return subprocess.run(  # noqa: S603
+            [*cmd, *extra], capture_output=True, text=True, check=False
+        )
+
+    assert _config_line(run()).startswith("FAIL")
+    assert "expected: pricing_source" in _config_line(
+        run("--component-dir", str(shipped))
+    )

@@ -55,15 +55,27 @@ localshift entity already fails "entities present".
 
 Intended config changes. "config_options identical" fails on any option whose
 reported value changed, unless the change is declared in
-deploy/expected-changes.json, read from the repo checkout this script runs
-from (the deployer's checkout of main); a missing file declares nothing:
+custom_components/localshift/expected-changes.json. It ships inside the
+integration, so it reaches the container with the code, and is found from the
+repo layout or from the deployer's tools folder (<config>/.deploy/localshift/
+tools, three levels above that folder). A missing file declares nothing:
 
-  {"config_options": {"pricing_source": {"old": "amber", "new": "amber_express"}}}
+  {"expires": "2026-12-30",
+   "config_options": {"pricing_source": {"old": "amber", "new": "amber_express"}}}
+
+A declaration is for one ship: entries need an "expires" date (compared with the
+local date of the machine running the check, the container's), at most 30 days
+ahead, and after it they are ignored (a NOTE is printed), so the change fails
+like an undeclared one. Clearing a declaration is itself a ship, so the normal
+route is to let it expire.
 
 A declared change passes (reported as "expected: ...") only when both values
-match; an undeclared or mismatched change still fails, and a file that does
-not parse is a usage error (exit 2). A PR that intentionally changes a
-reported option adds an entry; clear the entries after a successful ship.
+match; an undeclared or mismatched change still fails. A file that cannot be
+used (malformed, unreadable, no expiry, expiry too far out) declares nothing: a
+NOTE is printed and the verdict is an ordinary 0 or 1, never exit 2, which would
+hold the ship that carries the fix. A PR that intentionally changes a
+reported option adds an entry and an expiry a few days ahead; clear the entries
+after a successful ship.
 For a manual run, --allow-config-change KEY passes any change of KEY.
 
 Run with --preflight (and no dumps) before reserving: it reads the live plan
@@ -115,7 +127,7 @@ import sys
 import time
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 SUMMARY = "sensor.localshift_optimizer_summary"
@@ -143,10 +155,23 @@ SETTLE_POLL_S = 20
 RESTART_POLL_S = 3
 # Distinct from argparse's 2, so a retry wrapper cannot loop on a typo.
 NOT_SETTLED_EXIT = 3
-# Declared intended changes for the next ship, read from the checkout this
-# script runs from (the deployer's checkout of main on the host).
-EXPECTED_CHANGES_FILE = (
-    Path(__file__).resolve().parent.parent / "deploy" / "expected-changes.json"
+# Declared intended changes for the next ship. The file ships inside the
+# integration (custom_components/localshift/expected-changes.json), so it lands
+# in the container with the code. The deployer runs this script from a copy in
+# <config>/.deploy/localshift/tools, where the repo's layout does not exist
+# (#1301), so look in both places.
+EXPECTED_CHANGES_NAME = "expected-changes.json"
+# A declaration is for the next ship: nothing further out than this is believed.
+MAX_EXPIRY_DAYS = 30
+_SCRIPT = Path(__file__).resolve()
+EXPECTED_CHANGES_CANDIDATES = tuple(
+    root / "custom_components" / "localshift" / EXPECTED_CHANGES_NAME
+    for root in (
+        # Run from the repository: <repo>/scripts/deploy_check.py.
+        _SCRIPT.parent.parent,
+        # Run from the deployer's tools folder: <config>/.deploy/localshift/tools/.
+        *_SCRIPT.parents[3:4],
+    )
 )
 
 UNAVAILABLE = {"unavailable", "unknown"}
@@ -439,27 +464,66 @@ def _config_check(
     )
 
 
-def load_expected_changes(path: Path) -> dict[str, tuple]:
+def expected_changes_path(component_dir: Path | None = None) -> Path:
+    """The declaration file to read: the shipped copy, wherever the script runs.
+
+    --component-dir (the deployed integration) wins when it holds the file, then
+    the repo layout and the deployer's tools-folder layout.
+    """
+    candidates = EXPECTED_CHANGES_CANDIDATES
+    if component_dir is not None:
+        candidates = (Path(component_dir) / EXPECTED_CHANGES_NAME, *candidates)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
+
+
+def load_expected_changes(path: Path, today: date | None = None) -> dict[str, tuple]:
     """Read the declared config_options changes as ``{key: (old, new)}``.
 
     A missing file declares nothing. A file that does not parse raises
     ValueError, which main() turns into a usage error (exit 2) rather than a
-    verdict on the build.
+    verdict on the build, but see main(): it ignores a bad declaration. Declared
+    entries need an ``expires`` date (YYYY-MM-DD, compared with the local date of
+    the host running the check, the container's) no more than MAX_EXPIRY_DAYS
+    ahead: a declaration is for one ship, and one left behind must not hide a
+    later change. Past that date the entries are ignored (and a note is
+    printed), so the change they covered fails like any undeclared one.
     """
     try:
         text = Path(path).read_text()
     except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as exc:  # unreadable, or not text
+        raise ValueError(f"{path}: cannot be read: {exc!r}") from exc
     try:
         data = json.loads(text)
         options = data.get("config_options", {})
-        return {key: (change["old"], change["new"]) for key, change in options.items()}
+        changes = {
+            key: (change["old"], change["new"]) for key, change in options.items()
+        }
+        expires = data.get("expires")
+        expiry = date.fromisoformat(expires) if changes else None
     except (ValueError, AttributeError, TypeError, KeyError) as exc:
         raise ValueError(
             f"{path}: not a valid expected-changes file "
-            '(want {"config_options": {KEY: {"old": ..., "new": ...}}}): '
+            '(want {"expires": "YYYY-MM-DD", '
+            '"config_options": {KEY: {"old": ..., "new": ...}}}): '
             f"{exc!r}"
         ) from exc
+    today = today or date.today()
+    if expiry is not None and expiry > today + timedelta(days=MAX_EXPIRY_DAYS):
+        raise ValueError(
+            f"{path}: expires {expiry}, more than {MAX_EXPIRY_DAYS} days ahead"
+        )
+    if expiry is not None and expiry < today:
+        print(
+            f"NOTE  expected-changes.json expired {expiry}: its entries are ignored. "
+            "Clear them, or set a new date if the ship is still pending."
+        )
+        return {}
+    return changes
 
 
 def check_switches(before, after) -> list[Check]:
@@ -1349,9 +1413,15 @@ def _main(argv=None) -> int:
         ap.error("--wait-settled reads the log over the API; drop --log")
 
     try:
-        expected_config = load_expected_changes(EXPECTED_CHANGES_FILE)
+        expected_config = load_expected_changes(
+            expected_changes_path(args.component_dir)
+        )
     except ValueError as exc:
-        ap.error(str(exc))
+        # A bad declaration declares nothing. Exit 2 would hold the ship, and
+        # the commit that fixes the file could not ship while it is held; an
+        # ordinary PASS or FAIL does not (#1301).
+        print(f"NOTE  ignoring expected-changes.json, it declares nothing: {exc}")
+        expected_config = {}
 
     before, after = load_dump(args.before), load_dump(args.after)
     if args.wait_settled is not None:
