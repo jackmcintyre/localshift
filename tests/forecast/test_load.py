@@ -279,9 +279,8 @@ class TestLoadForecasterExponentialDecay:
         kw, source = forecaster.estimate_hourly_consumption_kw(
             hourly_avg_kw=hourly_avg,
             slot_hour=11,
-            current_hour=11,
-            current_load_kw=0.45,
-            recent_load_kw=0.5,
+            current_hour=None,
+            current_load_kw=0.0,
             temperature=25.0,
         )
 
@@ -528,9 +527,8 @@ class TestWeatherAdjustmentTracking:
         forecaster.estimate_hourly_consumption_kw(
             hourly_avg_kw={11: 1.0},
             slot_hour=11,
-            current_hour=10,
-            current_load_kw=0.5,
-            recent_load_kw=0.6,
+            current_hour=None,
+            current_load_kw=0.0,
             temperature=30.0,
         )
 

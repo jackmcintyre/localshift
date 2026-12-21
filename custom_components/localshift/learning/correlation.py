@@ -507,6 +507,12 @@ class WeatherCorrelation:
         if aggregated is None:
             return base_load_kw, "no_coefficients"
 
+        # Issue #1298: the slope is fitted as load above the mild-day mean, so the
+        # prediction is that mean plus slope * delta. Adding the slope to
+        # ``base_load_kw`` (the all-days profile, which already holds the warm
+        # days) counted the temperature effect twice. The profile is only the
+        # fallback when no mild-day samples exist, and the cap still scales
+        # with it.
         base_load = self._average_mild_load(aggregated.mild)
         if base_load <= 0:
             base_load = base_load_kw
@@ -522,7 +528,7 @@ class WeatherCorrelation:
             slope = min(max(slope, 0.0), MAX_SLOPE_KW_PER_DEGREE)
             if aggregated.cooling.n < MIN_SAMPLES_PER_ZONE or r_squared < MIN_R_SQUARED:
                 return base_load_kw, "low_confidence"
-            predicted_load = base_load_kw + slope * temp_delta
+            predicted_load = base_load + slope * temp_delta
             cap = max(base_load_kw, 0.1) * MAX_LOAD_MULTIPLIER
             predicted_load = min(predicted_load, cap)
             return max(0.0, predicted_load), "weather_cooling"
@@ -535,7 +541,7 @@ class WeatherCorrelation:
             slope = min(max(slope, 0.0), MAX_SLOPE_KW_PER_DEGREE)
             if aggregated.heating.n < MIN_SAMPLES_PER_ZONE or r_squared < MIN_R_SQUARED:
                 return base_load_kw, "low_confidence"
-            predicted_load = base_load_kw + slope * temp_delta
+            predicted_load = base_load + slope * temp_delta
             cap = max(base_load_kw, 0.1) * MAX_LOAD_MULTIPLIER
             predicted_load = min(predicted_load, cap)
             return max(0.0, predicted_load), "weather_heating"

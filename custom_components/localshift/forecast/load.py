@@ -64,6 +64,9 @@ class AwayProfiles:
     floor_kw: float | None = None
 
 
+_LIVE_BASE_SOURCES = frozenset({"live_load", "blended_live", "recent_load"})
+
+
 class LoadForecaster:
     """Forecasts household load consumption with weather integration."""
 
@@ -618,6 +621,12 @@ class LoadForecaster:
             or temperature is None
             or base_load_kw <= 0
         ):
+            return adjusted_load_kw, adjusted_source
+
+        if base_source in _LIVE_BASE_SOURCES or base_source.startswith("decay_load_d"):
+            # Issue #1298: a base taken from live or recent load already holds
+            # the air conditioner (or heater) that is running, so the learned
+            # temperature excess would be added a second time.
             return adjusted_load_kw, adjusted_source
 
         coef = self._weather_correlation.get_coefficients_for_hour(slot_hour)
