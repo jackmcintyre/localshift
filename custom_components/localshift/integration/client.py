@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..const import (
@@ -44,9 +45,17 @@ async def call_service_bounded(
 class PowerwallServiceClient:
     """Encapsulates HA service calls for Powerwall control."""
 
-    def __init__(self, hass: HomeAssistant, get_entity_id_func: callable) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        get_entity_id_func: callable,
+        get_dry_run: Callable[[], bool] | None = None,
+    ) -> None:
         self.hass = hass
         self._get_entity_id = get_entity_id_func
+        self._get_dry_run = get_dry_run
+        # Set when an internal retry was skipped because Dry Run went on (#1374).
+        self.dry_run_stopped = False
 
     async def _call_service(
         self, domain: str, service: str, data: dict[str, object]
@@ -172,7 +181,12 @@ class PowerwallServiceClient:
         max_retries = 3
         retry_delay = 2.0  # seconds between retries
 
+        self.dry_run_stopped = False
         for attempt in range(max_retries):
+            if attempt and self._get_dry_run is not None and self._get_dry_run():
+                # Issue #1374: Dry Run went on between retries; no further write.
+                self.dry_run_stopped = True
+                return False
             start_time = time.monotonic()
             _LOGGER.info(
                 "[TRANSITION] Setting grid charging allowed: %s -> %s (attempt %d/%d)",

@@ -105,7 +105,12 @@ class BatteryController:
         self._get_entity_id = get_entity_id_func
         self._get_option = get_option_func
         self._get_dry_run = get_dry_run
-        self._service_client = PowerwallServiceClient(hass, get_entity_id_func)
+        # True when the last recipe stopped because Dry Run went on (#1374), so
+        # callers can tell that from a genuine write failure.
+        self.stopped_by_dry_run = False
+        self._service_client = PowerwallServiceClient(
+            hass, get_entity_id_func, get_dry_run
+        )
         self._validator = TransitionValidator(hass, get_entity_id_func)
 
     def read_fresh_soc(self) -> float | None:
@@ -132,6 +137,7 @@ class BatteryController:
     async def _retry_reserve_write(self, reserve: float | int) -> bool:
         """The validator's reserve re-write, skipped once Dry Run is on (#1374)."""
         if self._dry_run_now():
+            self.stopped_by_dry_run = True
             return False
         return await self._service_client.set_backup_reserve(reserve)
 
@@ -150,8 +156,10 @@ class BatteryController:
             True if transition succeeded and validated, False otherwise.
 
         """
+        self.stopped_by_dry_run = False
         for step in recipe.steps:
             if self._dry_run_now():
+                self.stopped_by_dry_run = True
                 # Issue #1374: Dry Run went on mid-recipe. The steps already written
                 # stay (a call cannot be unsent); no further write lands, and the
                 # recipe is not a success.
@@ -161,6 +169,9 @@ class BatteryController:
                 )
                 return False
             if not await step.action():
+                if getattr(self._service_client, "dry_run_stopped", False):
+                    self.stopped_by_dry_run = True
+                    return False
                 if not step.required:
                     _LOGGER.warning(step.failure_message)
                     continue

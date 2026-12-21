@@ -1096,6 +1096,13 @@ class LocalShiftCoordinator:
                 _LOGGER.warning("Unsupported battery mode: %s", mode)
                 return False
 
+        if not success and self._battery_controller.stopped_by_dry_run is True:
+            # Issue #1374: Dry Run went on mid-write. The operator's pick stands,
+            # as a pick made with Dry Run on does (#1320); no failure to report.
+            _LOGGER.warning(
+                "Dry Run turned on mid-write; keeping the pick %s", mode.value
+            )
+            success = True
         if success:
             _LOGGER.info("Battery mode set to %s (dry_run=%s)", mode.value, dry_run)
             # Update commanded mode in state machine
@@ -1124,9 +1131,12 @@ class LocalShiftCoordinator:
         )
         # Issue #1295: serialised with evaluations, as a select pick is.
         async with in_flight:
-            return await self._battery_controller.set_self_consumption(
+            ok = await self._battery_controller.set_self_consumption(
                 self.data, self.get_switch_state("dry_run")
             )
+            # Issue #1374: stopped because Dry Run went on mid-write counts as
+            # the dry-run success above, so automation stays off.
+            return ok or self._battery_controller.stopped_by_dry_run is True
 
     # ------------------------------------------------------------------
     # Helper methods

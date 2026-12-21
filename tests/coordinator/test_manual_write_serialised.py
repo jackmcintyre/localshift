@@ -368,3 +368,111 @@ async def test_dry_run_turned_on_mid_recipe_writes_nothing_further() -> None:
     assert powerwall.hw["operation_mode"] != "backup"
     notifications.send_transition_failed_notification.assert_not_called()
     assert machine._pending_retry_mode is None
+
+
+# --- Issue #1374 review round: manual paths keep the operator's intent -------
+
+
+def _hold_op_mode(powerwall):
+    gate = asyncio.Event()
+    orig = powerwall.set_operation_mode
+
+    async def held(mode):
+        await gate.wait()
+        return await orig(mode)
+
+    powerwall.set_operation_mode = held
+    return gate
+
+
+async def _settle() -> None:
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+async def test_dry_run_on_mid_write_keeps_automation_off() -> None:
+    coordinator, _m, powerwall, _s, switch, notifications = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    gate = _hold_op_mode(powerwall)
+    off = asyncio.create_task(switch.async_turn_off())
+    await _settle()
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+    gate.set()
+    await off
+    assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
+    notifications.send_transition_failed_notification.assert_not_called()
+    notifications.send_automation_disabled_notification.assert_awaited_once()
+
+
+async def test_dry_run_on_mid_write_keeps_a_manual_pick() -> None:
+    coordinator, machine, powerwall, select, _s, notifications = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    gate = _hold_op_mode(powerwall)
+    pick = asyncio.create_task(select.async_select_option("self_consumption"))
+    await _settle()
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+    gate.set()
+    await pick
+    notifications.send_transition_failed_notification.assert_not_called()
+    assert machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+
+async def test_a_real_rejection_during_the_toggle_still_notifies_and_retries() -> None:
+    coordinator, machine, powerwall, _s, _sw, notifications = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    gate = asyncio.Event()
+
+    async def rejected(_allowed):
+        await gate.wait()
+        return False
+
+    powerwall.set_grid_charging_allowed = rejected
+    automated = asyncio.create_task(coordinator._evaluate_state_machine())
+    await _settle()
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+    gate.set()
+    await automated
+    assert machine._recipe_superseded is False
+    notifications.send_transition_failed_notification.assert_awaited()
+    assert machine._pending_retry_mode is not None
+
+
+async def test_recipe_stopped_by_dry_run_is_finished_once_dry_run_is_off() -> None:
+    coordinator, _m, powerwall, _s, _sw, _n = _rig(BatteryMode.GRID_CHARGING)
+    powerwall.hold_reserve_100 = asyncio.Event()
+
+    async def verify(
+        *,
+        expected_operation_mode,
+        expected_backup_reserve,
+        expected_export_mode=None,
+        expected_grid_charging_allowed=None,
+    ) -> bool:
+        hw = powerwall.hw
+        ok = (
+            hw["operation_mode"] == expected_operation_mode
+            and hw["backup_reserve"] == expected_backup_reserve
+        )
+        if expected_export_mode is not None:
+            ok = ok and hw["export_mode"] == expected_export_mode
+        if expected_grid_charging_allowed is not None:
+            ok = ok and hw["grid_charging_allowed"] == expected_grid_charging_allowed
+        return ok
+
+    powerwall.verify_current_state = verify
+    powerwall.read_bool = lambda *_a, **_k: powerwall.hw["grid_charging_allowed"]
+    powerwall.read_float = lambda *_a, **_k: float(powerwall.hw["backup_reserve"])
+    powerwall.read_str = lambda *_a, **_k: powerwall.hw["operation_mode"]
+    automated = asyncio.create_task(coordinator._evaluate_state_machine())
+    await _settle()
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+    powerwall.hold_reserve_100.set()
+    await automated
+    coordinator.set_switch_state(SWITCH_DRY_RUN, False)
+    for _ in range(3):
+        _sync_data_from_hardware(coordinator, powerwall)
+        await coordinator._evaluate_state_machine()
+    assert powerwall.hw["operation_mode"] == "backup"

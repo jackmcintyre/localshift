@@ -2036,8 +2036,7 @@ class StateMachine:
                 )
                 if (
                     not transition_success
-                    and not dry_run
-                    and self._get_switch_state("dry_run")
+                    and self._battery_controller.stopped_by_dry_run is True
                 ):
                     # Issue #1374: Dry Run went on mid-recipe and the controller
                     # stopped it. Not a failure to report or retry, as for a
