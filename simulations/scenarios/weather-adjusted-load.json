@@ -1,6 +1,6 @@
 {
   "name": "Weather-adjusted load forecast",
-  "description": "Replays the weather-adjusted load forecast: a synthetic temperature forecast and a learned correlation (a house exactly on its line) are seeded in the live-like arm, so every slot's load goes through the adjustment. The baseline gate then sees any change to it (#1303). Synthetic numbers only.",
+  "description": "Replays the weather-adjusted load forecast: a synthetic temperature forecast (warm by day, a cold spell overnight) and a learned correlation with a cooling and a heating slope (a house exactly on its lines) are seeded in the live-like arm, so every slot's load goes through the adjustment. The baseline gate then sees any change to it (#1303). Synthetic numbers only.",
   "input": {
     "test_time": "2026-02-16T10:00:00+11:00",
     "soc": 45.0,
@@ -564,6 +564,18 @@
   "weather_adjustment": {
     "temperature_c": 32.0,
     "mild_kw": 0.9,
-    "slope_kw_per_c": 0.12
+    "slope_kw_per_c": 0.12,
+    "cold_hours": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      22,
+      23
+    ],
+    "cold_temperature_c": 8.0,
+    "heating_slope_kw_per_c": 0.1
   }
 }

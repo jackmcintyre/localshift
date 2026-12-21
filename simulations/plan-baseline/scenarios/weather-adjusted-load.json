@@ -366,12 +366,13 @@
    ]
   },
   "live_like": {
-   "cash_cost": 0.026748,
+   "cash_cost": 0.036748,
    "commanded_mode": "self_consumption",
    "coverage": {
     "confidence_ceiling_today": 0.673282,
     "confidence_ceiling_tomorrow": 0.673282,
     "day_type": "weekday",
+    "heating_adjusted_slots": 32,
     "load_slots": {
      "aggregate_weekday": 0,
      "aggregate_weekend": 0,
@@ -424,8 +425,8 @@
     "error_message": null,
     "planner_version": "dp_v1",
     "projected_export_kwh": 13.586,
-    "projected_import_kwh": 8.622,
-    "projected_net_cost": 0.0267,
+    "projected_import_kwh": 8.662,
+    "projected_net_cost": 0.0367,
     "reason_code_histogram": {
      "IDLE": 12,
      "SOC_CEILING_CONSTRAINT": 9,
@@ -481,8 +482,8 @@
     "precharge_runway_margin_min": 15.0,
     "precharge_runway_slack_min": 155.0,
     "projected_export_kwh": 13.586,
-    "projected_import_kwh": 8.622,
-    "projected_net_cost": 0.0267,
+    "projected_import_kwh": 8.662,
+    "projected_net_cost": 0.0367,
     "reason_code_histogram": {
      "IDLE": 12,
      "SOC_CEILING_CONSTRAINT": 9,
@@ -547,8 +548,8 @@
     ["2026-02-16T20:30:00+11:00", 30, "hold", "IDLE", 26.05, 0.0, 0.0, 0.0, 1.033, 0.4, 0.04, 10.0],
     ["2026-02-16T21:00:00+11:00", 30, "hold", "IDLE", 19.1, 0.0, 0.0, 0.0, 0.892, 0.3, 0.05, 10.0],
     ["2026-02-16T21:30:00+11:00", 30, "hold", "IDLE", 12.14, 0.0, 0.0, 0.0, 0.892, 0.3, 0.05, 10.0],
-    ["2026-02-16T22:00:00+11:00", 30, "hold", "IDLE", 10.0, 0.4817, 0.0, 0.0, 0.757, 0.25, 0.06, 10.0],
-    ["2026-02-16T22:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.7565, 0.0, 0.0, 0.757, 0.25, 0.06, 10.0],
+    ["2026-02-16T22:00:00+11:00", 30, "hold", "IDLE", 10.0, 0.5017, 0.0, 0.0, 0.776, 0.25, 0.06, 10.0],
+    ["2026-02-16T22:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.7765, 0.0, 0.0, 0.776, 0.25, 0.06, 10.0],
     ["2026-02-16T23:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.573, 0.0, 0.0, 0.573, 0.2, 0.05, 10.0],
     ["2026-02-16T23:30:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.573, 0.0, 0.0, 0.573, 0.2, 0.05, 10.0],
     ["2026-02-17T00:00:00+11:00", 30, "hold", "SOC_FLOOR_CONSTRAINT", 10.0, 0.4535, 0.0, 0.0, 0.454, 0.18, 0.04, 10.0],

@@ -312,6 +312,7 @@ COVERAGE_FLOORS: dict[str, int] = {
     "no_grant_modes_held": 1,
     "captures_with_weather_adjustment": 1,
     "slots_with_weather_adjustment": 20,
+    "slots_with_heating_adjustment": 8,
 }
 
 # Options every replay starts from, before the capture's own overrides.
@@ -846,20 +847,31 @@ def _seed_weather(
 
     A scenario opts in with a ``weather_adjustment`` block: ``temperature_c``
     (the forecast, the same for every hour), ``mild_kw`` and
-    ``slope_kw_per_c`` (a house whose load sits exactly on that line). The
-    numbers are synthetic. The correlation comes up the way it does at start:
+    ``slope_kw_per_c`` (a house whose load sits exactly on that line), and
+    optionally a cold spell: ``cold_hours`` (hours of the day at
+    ``cold_temperature_c``) and ``heating_slope_kw_per_c``, so the heating
+    zone is learned and used too. The numbers are synthetic. The correlation comes up the way it does at start:
     ``async_initialize_weather_correlation`` loading a stored record. Without
     the block nothing changes, so the captures that carry none replay as
     before (#1303).
     """
     mild_kw = float(weather["mild_kw"])
     slope = float(weather["slope_kw_per_c"])
-    data.weather_temperature_forecast = dict.fromkeys(
-        range(24), float(weather["temperature_c"])
+    cold_hours = set(weather.get("cold_hours", ()))
+    cold_c = float(weather.get("cold_temperature_c", 8.0))
+    data.weather_temperature_forecast = {
+        hour: cold_c if hour in cold_hours else float(weather["temperature_c"])
+        for hour in range(24)
+    }
+    heating_slope = float(weather.get("heating_slope_kw_per_c", 0.0))
+    heating_points = (
+        [(x, mild_kw + heating_slope * x) for x in (2.0, 4.0, 6.0, 8.0, 10.0) * 8]
+        if heating_slope
+        else []
     )
     hour_stats = {
         "mild": _zone_stored([(0.0, mild_kw)] * 40),
-        "heating": _zone_stored([]),
+        "heating": _zone_stored(heating_points),
         "cooling": _zone_stored([
             (x, mild_kw + slope * x) for x in (2.0, 4.0, 6.0, 8.0, 10.0) * 8
         ]),
@@ -987,10 +999,16 @@ def replay(scenario: dict[str, Any], arm: str) -> dict[str, Any]:
                 if "weather_adjustment" in scenario:
                     # Only a scenario that opts in carries this, so the records
                     # of the captures that do not are unchanged (#1303).
+                    counts = data.forecast_consumption_source_counts
                     extra["coverage"]["weather_adjusted_slots"] = sum(
                         count
-                        for source, count in data.forecast_consumption_source_counts.items()
+                        for source, count in counts.items()
                         if source.startswith("weather_")
+                    )
+                    extra["coverage"]["heating_adjusted_slots"] = sum(
+                        count
+                        for source, count in counts.items()
+                        if source.startswith("weather_heating")
                     )
                 extra["no_grant"] = _evaluate_without_grant(engine, data, start_mode)
     finally:
@@ -1260,6 +1278,7 @@ def coverage_totals(documents: list[dict[str, Any]]) -> dict[str, int]:
         "no_grant_modes_held": 0,
         "captures_with_weather_adjustment": 0,
         "slots_with_weather_adjustment": 0,
+        "slots_with_heating_adjustment": 0,
     }
     for document in documents:
         record = document["arms"][LIVE_LIKE]
@@ -1284,6 +1303,9 @@ def coverage_totals(documents: list[dict[str, Any]]) -> dict[str, int]:
         weather_slots = coverage.get("weather_adjusted_slots", 0)
         totals["captures_with_weather_adjustment"] += weather_slots > 0
         totals["slots_with_weather_adjustment"] += weather_slots
+        totals["slots_with_heating_adjustment"] += coverage.get(
+            "heating_adjusted_slots", 0
+        )
         totals["no_grant_modes_held"] += (
             no_grant["commanded_mode"] != record["commanded_mode"]
         )
