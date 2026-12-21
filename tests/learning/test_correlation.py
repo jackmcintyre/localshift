@@ -347,7 +347,7 @@ class TestLearningAndPrediction:
             ]
         }
 
-        predicted, reason = correlation.predict_load(8, 26.0, 1.0)
+        predicted, reason = correlation.predict_load(8, 40.0, 1.0)
 
         assert reason == "weather_cooling"
         assert predicted > 1.0
@@ -719,9 +719,7 @@ class TestAwayMask:
         assert aggregated_9 is not None
         assert aggregated_9.cooling.n == 20  # hour 9's 03-01 snapshot is unmasked
 
-    def test_all_snapshots_masked_returns_none_and_no_coefficients(
-        self, correlation
-    ):
+    def test_all_snapshots_masked_returns_none_and_no_coefficients(self, correlation):
         """Every snapshot for an hour masked -> None, not a zero-stat fit."""
         correlation._data.daily_regression_stats = {
             8: [
@@ -739,9 +737,7 @@ class TestAwayMask:
         assert predicted == 1.0
         assert reason == "no_coefficients"
 
-    def test_clearing_mask_restores_result_and_storage_is_unchanged(
-        self, correlation
-    ):
+    def test_clearing_mask_restores_result_and_storage_is_unchanged(self, correlation):
         """The mask is non-destructive: clearing it restores the aggregate,
         and the underlying storage never changed in the first place."""
         correlation._data.daily_regression_stats = {

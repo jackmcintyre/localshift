@@ -64,7 +64,28 @@ class AwayProfiles:
     floor_kw: float | None = None
 
 
-_LIVE_BASE_SOURCES = frozenset({"live_load", "blended_live", "recent_load"})
+_LIVE_BASE_SOURCES = frozenset({
+    "live_load",
+    "blended_live",
+    "recent_load",
+    "live_load_current",
+})
+
+
+def _profile_share(base_source: str, no_profile: bool = False) -> float:
+    """Share of a base load that comes from the history profile (#1298).
+
+    ``no_profile`` marks a ``live_load_fallback`` that came from current load
+    because the history had nothing to average.
+    """
+    if base_source in _LIVE_BASE_SOURCES or (
+        base_source == "live_load_fallback" and no_profile
+    ):
+        return 0.0
+    if base_source.startswith("decay_load_d"):
+        distance = int(base_source.removeprefix("decay_load_d"))
+        return 1.0 - DEFAULT_LOAD_INITIAL_WEIGHT * DEFAULT_LOAD_DECAY_FACTOR**distance
+    return 1.0
 
 
 class LoadForecaster:
@@ -360,7 +381,11 @@ class LoadForecaster:
             final_load_kw = adjusted_load_kw
         else:
             adjusted_load_kw, adjusted_source = self._apply_weather_correlation(
-                base_load_kw, base_source, slot_hour, temperature
+                base_load_kw,
+                base_source,
+                slot_hour,
+                temperature,
+                no_profile=not any(v > 0 for v in effective_hourly_avg_kw.values()),
             )
             final_load_kw = adjusted_load_kw
         # Issue #826 ceiling: derived from the broadest profile available, not
@@ -600,6 +625,7 @@ class LoadForecaster:
         base_source: str,
         slot_hour: int,
         temperature: float | None,
+        no_profile: bool = False,
     ) -> tuple[float, str]:
         """Apply weather correlation adjustment.
 
@@ -608,6 +634,7 @@ class LoadForecaster:
             base_source: Source tag before adjustment
             slot_hour: Hour for coefficient lookup
             temperature: Temperature for adjustment
+            no_profile: The history held nothing to average (base is live load)
 
         Returns:
             Tuple of (adjusted_load_kw, adjusted_source)
@@ -623,7 +650,8 @@ class LoadForecaster:
         ):
             return adjusted_load_kw, adjusted_source
 
-        if base_source in _LIVE_BASE_SOURCES or base_source.startswith("decay_load_d"):
+        profile_share = _profile_share(base_source, no_profile)
+        if profile_share <= 0.0:
             # Issue #1298: a base taken from live or recent load already holds
             # the air conditioner (or heater) that is running, so the learned
             # temperature excess would be added a second time.
@@ -651,6 +679,11 @@ class LoadForecaster:
             "weather_none",
         ):
             self._weather_adjustment_applied = True
+            # A blend of live and profile load gets the adjustment on its
+            # profile share only (#1298).
+            weather_adjusted = base_load_kw + profile_share * (
+                weather_adjusted - base_load_kw
+            )
             return weather_adjusted, adjustment_source
 
         return adjusted_load_kw, adjusted_source

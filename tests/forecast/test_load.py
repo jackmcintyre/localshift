@@ -294,7 +294,7 @@ class TestLoadForecasterExponentialDecay:
         strictly redundant with predict_load's per-zone gate and would wrongly
         suppress a usable zone in a mixed hour). Here predict_load itself refuses
         the adjustment by returning "low_confidence" even though it returned a
-        candidate value, so the blended-live base must be kept.
+        candidate value, so the profile base must be kept.
         """
         mock_entry = _create_mock_entry()
         mock_weather_correlation.get_coefficients_for_hour.return_value = MagicMock(
@@ -310,15 +310,13 @@ class TestLoadForecasterExponentialDecay:
         kw, source = forecaster.estimate_hourly_consumption_kw(
             hourly_avg_kw=hourly_avg,
             slot_hour=11,
-            current_hour=11,
-            current_load_kw=0.45,
-            recent_load_kw=0.5,
+            current_hour=None,
+            current_load_kw=0.0,
             temperature=25.0,
         )
 
-        assert source == "blended_live"
-        expected = 0.3 * 0.45 + 0.7 * 0.5
-        assert abs(kw - round(expected, 3)) < 0.001
+        assert source == "profile_hour"
+        assert kw == 0.6
 
     def test_midnight_wrap_far_future_uses_historical(self):
         """Test hours_ahead prevents spurious live-blending for distant slots.
@@ -549,12 +547,12 @@ class TestWeatherAdjustmentTracking:
         forecaster.estimate_hourly_consumption_kw(
             hourly_avg_kw={11: 1.0},
             slot_hour=11,
-            current_hour=10,
-            current_load_kw=0.5,
-            recent_load_kw=0.6,
+            current_hour=None,
+            current_load_kw=0.0,
             temperature=30.0,
         )
 
+        weather.predict_load.assert_called_once()  # reached, then refused
         assert forecaster.get_weather_adjustment_applied() is False
 
     def test_weather_adjustment_flag_not_set_when_no_temperature(self):
