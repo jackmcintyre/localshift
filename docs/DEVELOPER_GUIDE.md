@@ -419,7 +419,7 @@ merge to `main`. There is no other deploy path, and agents never deploy.
    --after A --expect-recompile --component-dir DIR`. A failed check restores
    the previous files automatically and asks for another restart. An intended
    change to a reported config option is declared in
-   `custom_components/localshift/expected-changes.json` (with an `expires` date).
+   `custom_components/localshift/expected-changes.json` (with an `expires` date, at most 30 days ahead; clearing a declaration is itself a ship, so let it expire). A declaration that cannot be used declares nothing, with a NOTE.
    It ships inside the integration, so the check finds it in the container; no
    deployer change is involved.
 
