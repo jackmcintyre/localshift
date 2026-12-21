@@ -895,6 +895,10 @@ class BatteryController:
         """Read a boolean value from an entity's state (switch on/off)."""
         return self._validator.read_bool(entity_id, default=default)
 
+    def _read_switch(self, entity_id: str) -> bool | None:
+        """A switch's state, or None when it cannot be read (#1315)."""
+        return self._validator.read_switch(entity_id)
+
     async def validate_transition(
         self,
         expected_operation_mode: str,

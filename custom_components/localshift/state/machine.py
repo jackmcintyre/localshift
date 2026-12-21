@@ -2759,7 +2759,8 @@ class StateMachine:
             grid_charging_entity = self._battery_controller._get_entity_id(  # noqa: SLF001
                 "teslemetry_allow_charging_from_grid"
             )
-            actual_grid_charging = self._battery_controller._read_bool(  # noqa: SLF001
+            # #1315: unreadable is a mismatch (None != expected), not "off".
+            actual_grid_charging = self._battery_controller._read_switch(  # noqa: SLF001
                 grid_charging_entity
             )
 
@@ -2808,16 +2809,19 @@ class StateMachine:
         """
         if self._recipe_superseded:
             return
-        if success:
-            _LOGGER.info(
-                "[HEALTH CHECK] Correction successful for mode %s",
-                self._commanded_mode.value,
-            )
-        else:
+        if not success:
+            # #1315: the notification says "Correction applied"; a correction
+            # whose writes failed (or were refused for an unavailable entity)
+            # applied nothing. The failed transition has its own notification.
             _LOGGER.error(
                 "[HEALTH CHECK] Correction FAILED for mode %s - will retry after cooldown",
                 self._commanded_mode.value,
             )
+            return
+        _LOGGER.info(
+            "[HEALTH CHECK] Correction successful for mode %s",
+            self._commanded_mode.value,
+        )
         # Send notification about health check correction (may be suppressed)
         await self._notification_service.send_health_correction_notification(
             self._commanded_mode, data, mismatch_details

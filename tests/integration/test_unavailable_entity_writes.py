@@ -39,10 +39,12 @@ class _Hass:
     def __init__(self, states: dict[str, SimpleNamespace]) -> None:
         self._states = dict(states)
         self.delivered: list[tuple[str, str, dict]] = []
+        self.attempted: list[tuple[str, str, dict]] = []  # every call, skipped or not
         self.states = SimpleNamespace(get=self._states.get)
         self.services = SimpleNamespace(async_call=self._async_call)
 
     async def _async_call(self, domain, service, data, blocking=False, **_kw):
+        self.attempted.append((domain, service, dict(data)))
         state = self._states.get(data["entity_id"])
         if state is None or state.state == "unavailable":
             return  # HA: skipped, no exception
@@ -70,6 +72,7 @@ async def test_grid_charging_write_is_a_failure_when_the_switch_is_unavailable(
     client = PowerwallServiceClient(hass, _ids)
     assert await client.set_grid_charging_allowed(allowed) is False
     assert hass.delivered == []
+    assert hass.attempted == []  # refused before the service was awaited
 
 
 async def test_grid_charging_off_is_not_verified_when_the_switch_goes_unreadable():
@@ -108,6 +111,7 @@ async def test_write_is_a_failure_when_the_target_is_unavailable(entity, call, v
     client = PowerwallServiceClient(hass, _ids)
     assert await call(client) is False
     assert hass.delivered == []
+    assert hass.attempted == []  # refused before the service was awaited
 
 
 async def test_a_write_to_an_available_entity_is_delivered():
@@ -136,3 +140,4 @@ async def test_a_reserve_only_write_is_a_failure_on_an_unavailable_number(
     controller = BatteryController(hass, _ids)
     assert await getattr(controller, reserve_write)(40) is False
     assert hass.delivered == []
+    assert hass.attempted == []  # refused before the service was awaited

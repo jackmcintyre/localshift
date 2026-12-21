@@ -957,7 +957,6 @@ class TestModeTransitions:
         mock_battery_controller.set_force_charge.assert_called_once()
         assert state_machine._commanded_mode == BatteryMode.GRID_CHARGING
 
-
     def test_transition_to_boost_charging(
         self, state_machine, coordinator_data, mock_battery_controller
     ):
@@ -978,7 +977,6 @@ class TestModeTransitions:
 
         mock_battery_controller.set_boost_charge.assert_called_once()
         assert state_machine._commanded_mode == BatteryMode.BOOST_CHARGING
-
 
     def test_transition_to_spike_discharge(
         self, state_machine, coordinator_data, mock_battery_controller
@@ -1022,7 +1020,6 @@ class TestModeTransitions:
 
         mock_battery_controller.set_proactive_export.assert_called_once()
         assert state_machine._commanded_mode == BatteryMode.PROACTIVE_EXPORT
-
 
     def test_failed_transition_keeps_previous_mode(
         self, state_machine, coordinator_data, mock_battery_controller
@@ -1229,7 +1226,11 @@ class TestHealthCheckCloudSyncSuppression:
 
     # mode -> (tracked-reserve attribute, reserve, hardware operation mode)
     MODE_STATE = {
-        BatteryMode.SELF_CONSUMPTION: ("_self_consumption_reserve", 10, "self_consumption"),
+        BatteryMode.SELF_CONSUMPTION: (
+            "_self_consumption_reserve",
+            10,
+            "self_consumption",
+        ),
         BatteryMode.DEMAND_BLOCK: ("_self_consumption_reserve", 10, "self_consumption"),
         BatteryMode.HOLD: ("_self_consumption_reserve", 80, "self_consumption"),
         BatteryMode.PROACTIVE_EXPORT: ("_proactive_export_reserve", 45, "autonomous"),
@@ -1280,9 +1281,9 @@ class TestHealthCheckCloudSyncSuppression:
         mock_battery_controller.read_fresh_soc.return_value = float(reserve)
         mock_battery_controller.verify_current_state = AsyncMock(return_value=False)
         mock_battery_controller._get_entity_id.return_value = "switch.grid_charging"
-        mock_battery_controller._read_bool.side_effect = (
-            lambda _entity: hardware["grid_charging"]
-        )
+        mock_battery_controller._read_switch.side_effect = lambda _entity: hardware[
+            "grid_charging"
+        ]
         return service, hardware
 
     @pytest.mark.asyncio
@@ -1299,6 +1300,48 @@ class TestHealthCheckCloudSyncSuppression:
 
         # The correction really ran and put the hardware back.
         assert hardware["grid_charging"] is False
+        service.send_notification.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_unreadable_grid_switch_is_the_cloud_sync_case_not_a_new_alert(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        """#1315: an unreadable switch is a grid-charging-only mismatch, so #394 applies."""
+        service, hardware = self._wire(
+            state_machine,
+            coordinator_data,
+            mock_battery_controller,
+            BatteryMode.HOLD,
+        )
+        hardware["grid_charging"] = None
+        # what the old bool read said for an unreadable switch: off
+        mock_battery_controller._read_bool.side_effect = lambda _entity: False
+
+        await state_machine._perform_health_check(coordinator_data)
+
+        service.send_notification.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_failed_correction_does_not_announce_one_applied(
+        self, state_machine, coordinator_data, mock_battery_controller
+    ):
+        """#1315: the writes were refused, so nothing was applied: no 'Correction applied'."""
+        service, _hardware = self._wire(
+            state_machine,
+            coordinator_data,
+            mock_battery_controller,
+            BatteryMode.PROACTIVE_EXPORT,
+        )
+        coordinator_data.backup_reserve = 20  # a real drift, which would notify
+        for setter in (
+            "set_self_consumption",
+            "set_force_discharge",
+            "set_proactive_export",
+        ):
+            setattr(mock_battery_controller, setter, AsyncMock(return_value=False))
+
+        await state_machine._perform_health_check(coordinator_data)
+
         service.send_notification.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -4124,9 +4167,7 @@ class TestGridChargingUnattendedAlert:
         alerts.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_alert_fires_during_tesla_override(
-        self, arm, state_machine, alerts
-    ):
+    async def test_alert_fires_during_tesla_override(self, arm, state_machine, alerts):
         callback, timers, _ = arm()
         state_machine._tesla_override_detected = True
         self._on(callback)
