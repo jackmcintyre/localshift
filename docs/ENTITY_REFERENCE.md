@@ -73,6 +73,7 @@ Other Home Assistant automations (a flexible-load queue, climate rules, anything
 | `recommended_additional_kw` | kW, rounded to 0.1 | Suggested change in load: positive on `INCREASE_LOAD`, `-1.0` on `REDUCE_LOAD`, `0.0` otherwise. |
 | `recommended_duration_minutes` | minutes | How long the recommendation is expected to hold; `0` when there is no recommendation. |
 | `window_spare_kwh` | float | Inside the demand window: energy left above the minimum SOC at the window's end, negative when short; null outside the window or when it cannot be computed. |
+| `reduce_latched_until` | string | When a latched `REDUCE_LOAD` ends (ISO time), else null. It is read back after a restart so the reduction is not cut short. |
 | `signal_reason` | text | Human-readable explanation. For display only; the wording may change, so do not parse it. |
 | `signal_confidence` | `low`, `medium` or `high` | How much to trust the signal. |
 | `current_excess_rate_kw` | kW, rounded to 0.01 | Solar power currently surplus to the house load. |

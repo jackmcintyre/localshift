@@ -60,7 +60,6 @@ async_migrate_entry
 _.device_info
 _.extra_state_attributes
 _.icon
-_.async_added_to_hass
 _.async_will_remove_from_hass
 
 # framework: homeassistant.components.button.ButtonEntity

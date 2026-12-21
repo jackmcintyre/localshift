@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorStateClass
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from .base import LocalShiftSensorBase
 
@@ -45,10 +47,27 @@ class ExcessSolarSensor(LocalShiftSensorBase):
         }
 
 
-class LoadShiftSignalSensor(LocalShiftSensorBase):
+class LoadShiftSignalSensor(LocalShiftSensorBase, RestoreEntity):
     _attr_unique_id = "localshift_load_shift_signal"
     _attr_name = "Load Shift Signal"
     _attr_icon = "mdi:transfer"
+
+    async def async_added_to_hass(self) -> None:
+        """Restore an in-window REDUCE_LOAD latch across a restart (#1390).
+
+        The latch lives in memory; without this a restart inside the window ends
+        the reduction early and a consumer's back-off flaps back.
+        """
+        await RestoreEntity.async_added_to_hass(self)
+        await super().async_added_to_hass()
+        data = self.coordinator.data
+        last = await self.async_get_last_state()
+        if last is None or data.load_shift_reduce_latched_until is not None:
+            return
+        until = dt_util.parse_datetime(str(last.attributes.get("reduce_latched_until")))
+        if until is not None and until > dt_util.now():
+            data.load_shift_reduce_latched_until = until
+            self._update_from_coordinator()
 
     def _update_from_coordinator(self) -> None:
         self._attr_native_value = self.coordinator.data.load_shift_signal
@@ -61,6 +80,11 @@ class LoadShiftSignalSensor(LocalShiftSensorBase):
             "recommended_duration_minutes": d.load_shift_recommended_duration_minutes,
             "signal_reason": d.load_shift_reason,
             "window_spare_kwh": d.load_shift_window_spare_kwh,
+            "reduce_latched_until": (
+                d.load_shift_reduce_latched_until.isoformat()
+                if d.load_shift_reduce_latched_until
+                else None
+            ),
             "signal_confidence": d.load_shift_confidence,
             "current_excess_rate_kw": round(d.current_excess_rate_kw, 2),
             "grid_charge_risk": d.grid_charge_risk,

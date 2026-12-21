@@ -5,8 +5,13 @@ Tests cover:
 - LoadShiftSignalSensor: native_value, extra_state_attributes, icon variations
 """
 
-from datetime import datetime
-from unittest.mock import MagicMock
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.sensors.misc import (
@@ -137,6 +142,95 @@ class TestLoadShiftSignalSensor:
         assert attrs["current_excess_rate_kw"] == 3.2
         assert attrs["grid_charge_risk"] is False
         assert attrs["safe_additional_load_kw"] == 2.5
+
+    def test_latch_is_published_as_an_attribute(self):
+        until = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
+        mock_coordinator, _ = create_mock_coordinator_with_data(
+            load_shift_reduce_latched_until=until
+        )
+
+        attrs = LoadShiftSignalSensor(
+            mock_coordinator, MagicMock()
+        ).extra_state_attributes
+
+        assert attrs["reduce_latched_until"] == until.isoformat()
+
+    def test_no_latch_publishes_none(self):
+        mock_coordinator, _ = create_mock_coordinator_with_data(
+            load_shift_reduce_latched_until=None
+        )
+
+        attrs = LoadShiftSignalSensor(
+            mock_coordinator, MagicMock()
+        ).extra_state_attributes
+
+        assert attrs["reduce_latched_until"] is None
+
+    @pytest.mark.parametrize(
+        ("attributes", "restored"),
+        [
+            ({"reduce_latched_until": "FUTURE"}, True),
+            ({"reduce_latched_until": "2020-01-01T00:00:00+00:00"}, False),
+            ({"reduce_latched_until": None}, False),
+            ({"reduce_latched_until": "not a time"}, False),
+            ({}, False),
+        ],
+        ids=["future", "past", "none", "garbage", "absent"],
+    )
+    async def test_a_restart_in_the_window_restores_the_latch(
+        self, attributes, restored
+    ):
+        """A restart must not end a reduction early: the latch is read back."""
+        future = dt_util.now() + timedelta(hours=2)
+        attributes = {
+            key: future.isoformat() if value == "FUTURE" else value
+            for key, value in attributes.items()
+        }
+        mock_coordinator, data = create_mock_coordinator_with_data(
+            load_shift_reduce_latched_until=None
+        )
+        sensor = LoadShiftSignalSensor(mock_coordinator, MagicMock())
+        sensor.hass = MagicMock()
+        sensor.async_get_last_state = AsyncMock(
+            return_value=SimpleNamespace(state="REDUCE_LOAD", attributes=attributes)
+        )
+
+        with patch.object(RestoreEntity, "async_added_to_hass", AsyncMock()):
+            await sensor.async_added_to_hass()
+
+        assert (data.load_shift_reduce_latched_until == future) is restored
+
+    async def test_nothing_to_restore_on_a_first_start(self):
+        mock_coordinator, data = create_mock_coordinator_with_data(
+            load_shift_reduce_latched_until=None
+        )
+        sensor = LoadShiftSignalSensor(mock_coordinator, MagicMock())
+        sensor.async_get_last_state = AsyncMock(return_value=None)
+
+        with patch.object(RestoreEntity, "async_added_to_hass", AsyncMock()):
+            await sensor.async_added_to_hass()
+
+        assert data.load_shift_reduce_latched_until is None
+
+    async def test_a_live_latch_is_not_overwritten_by_the_restore(self):
+        live = dt_util.now() + timedelta(hours=1)
+        mock_coordinator, data = create_mock_coordinator_with_data(
+            load_shift_reduce_latched_until=live
+        )
+        sensor = LoadShiftSignalSensor(mock_coordinator, MagicMock())
+        sensor.async_get_last_state = AsyncMock(
+            return_value=SimpleNamespace(
+                state="REDUCE_LOAD",
+                attributes={
+                    "reduce_latched_until": (live + timedelta(hours=1)).isoformat()
+                },
+            )
+        )
+
+        with patch.object(RestoreEntity, "async_added_to_hass", AsyncMock()):
+            await sensor.async_added_to_hass()
+
+        assert data.load_shift_reduce_latched_until == live
 
     def test_icon_increase_load(self):
         """Test icon returns arrow-up-bold for INCREASE_LOAD."""

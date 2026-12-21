@@ -39,6 +39,10 @@ WINDOW_HOLD_REASON = "Demand window active - maintain current loads"
 WINDOW_COVERED_REASON = "Demand window active - the plan covers the window"
 
 WINDOW_SLOT_MINUTES = 15
+# Consecutive cycles under the margin before REDUCE_LOAD latches: one noisy
+# reading must not hold the signal for the rest of the window.
+WINDOW_CONFIRM_CYCLES = 3
+WINDOW_CONFIRMING_REASON = "Demand window active - the plan looks short, confirming"
 
 
 def window_spare_kwh(
@@ -642,18 +646,23 @@ class ExcessSolarEngine:
             )
         data.load_shift_reduce_latched_until = None
         if spare_kwh is None or window_end is None:
+            data.load_shift_window_short_cycles = 0
             return "HOLD", 0.0, 0, WINDOW_HOLD_REASON, "high"
-        if spare_kwh < margin_kwh:
-            data.load_shift_reduce_latched_until = window_end
-            return (
-                "REDUCE_LOAD",
-                -1.0,
-                max(1, int((window_end - now).total_seconds() // 60)),
-                f"Demand window active - {spare_kwh:.1f} kWh spare at its end, "
-                f"under the {margin_kwh:.1f} kWh margin",
-                "high",
-            )
-        return "HOLD", 0.0, 0, WINDOW_COVERED_REASON, "high"
+        if spare_kwh >= margin_kwh:
+            data.load_shift_window_short_cycles = 0
+            return "HOLD", 0.0, 0, WINDOW_COVERED_REASON, "high"
+        data.load_shift_window_short_cycles += 1
+        if data.load_shift_window_short_cycles < WINDOW_CONFIRM_CYCLES:
+            return "HOLD", 0.0, 0, WINDOW_CONFIRMING_REASON, "high"
+        data.load_shift_reduce_latched_until = window_end
+        return (
+            "REDUCE_LOAD",
+            -1.0,
+            max(1, int((window_end - now).total_seconds() // 60)),
+            f"Demand window active - {spare_kwh:.1f} kWh spare at its end, "
+            f"under the {margin_kwh:.1f} kWh margin",
+            "high",
+        )
 
     def _compute_load_shift_signal(
         self,
@@ -703,6 +712,7 @@ class ExcessSolarEngine:
                 data, now, window_spare_kwh, window_end, window_margin_kwh
             )
         data.load_shift_reduce_latched_until = None
+        data.load_shift_window_short_cycles = 0
 
         if data.manual_override:
             return "HOLD", 0.0, 0, "Manual override active", "high"

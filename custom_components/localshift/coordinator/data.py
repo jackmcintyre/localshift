@@ -305,6 +305,7 @@ class CoordinatorData:
     load_shift_window_spare_kwh: float | None = None
     # #1390: REDUCE_LOAD, once set in a window, holds until this time (its end).
     load_shift_reduce_latched_until: datetime | None = None
+    load_shift_window_short_cycles: int = 0  # consecutive cycles under the margin
     grid_charge_risk: bool = False  # Current load alone forecast to grid charge
     current_excess_rate_kw: float = 0.0  # Current excess generation rate (Real-time)
 

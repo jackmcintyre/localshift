@@ -21,7 +21,7 @@ from ..const import (
     DEFAULT_MINIMUM_TARGET_SOC,
 )
 from ..coordinator.data import CoordinatorData
-from ..forecast.solar import get_solar_for_15min_slot
+from ..forecast.solar import get_solar_for_15min_slot, solcast_span
 from .excess_solar import (
     floor_kw,
     next_window_start,
@@ -253,8 +253,13 @@ class ExcessSolarSignalsEngine:
             data.excess_solar_next_2h_kwh,
         )
 
-    def _window_end(self, data: CoordinatorData, now_dt: datetime) -> datetime:
-        """When the active demand window ends: the plan's last window slot, else the clock."""
+    def _window_end(self, data: CoordinatorData, now_dt: datetime) -> datetime | None:
+        """When the active demand window ends: the plan's last window slot, else the clock.
+
+        None when the plan has no window slot and the clock end has already passed
+        (a window that runs past midnight with no plan): the answer is unknown,
+        not a walk to tomorrow.
+        """
         end = None
         for decision in data.optimizer_decisions:
             if not decision.get("is_demand_window"):
@@ -278,22 +283,29 @@ class ExcessSolarSignalsEngine:
         clock_end = now_dt.replace(
             hour=end_time.hour, minute=end_time.minute, second=0, microsecond=0
         )
-        return clock_end if clock_end > now_dt else clock_end + timedelta(days=1)
+        return clock_end if clock_end > now_dt else None
 
     @staticmethod
     def _window_spare_kwh(
         data: CoordinatorData,
         now_dt: datetime,
-        window_end: datetime,
+        window_end: datetime | None,
         all_solcast: list[dict],
         hourly_avg_kw: dict[int, float],
         recent_load_kw: float,
         floor_pct: float,
     ) -> float | None:
         """Spare energy at the window's end (negative when short); None if unknown."""
-        if not data.solcast_today or not hourly_avg_kw or recent_load_kw <= 0:
+        if window_end is None or not data.solcast_today:
             return None
-        if data.soc is None or data.soc <= 0:
+        if not hourly_avg_kw or recent_load_kw <= 0:
+            return None
+        if not data.soc_available or data.soc is None:
+            return None
+        # A forecast that stops short of the window reads as no sun, which would
+        # arm the signal on a stale feed.
+        span = solcast_span(all_solcast)
+        if span is None or span[0] > now_dt or span[1] < window_end:
             return None
         try:
             return window_spare_kwh(
