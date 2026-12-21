@@ -354,3 +354,179 @@ class TestRealSimulator:
         assert data.load_shift_signal == "INCREASE_LOAD"
         assert 0.5 < data.load_shift_recommended_kw <= 2.0
         assert entry_soc >= 99.9
+
+
+# --- #1390: the demand window answers REDUCE_LOAD only when the plan falls short ---
+
+EVENING = datetime(2026, 12, 10, 19, 0, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+"""Three hours before the window's end at 22:00 (mock_entry)."""
+WINDOW_END = datetime(2026, 12, 10, 22, 0, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+
+
+@pytest.fixture
+def window(wired):
+    """Run the window path: 1 kW of load, no solar, 13.5 kWh battery, 20% floor."""
+
+    def run(*, now: datetime = EVENING, soc: float = 80.0, **overrides):
+        overrides.setdefault(
+            "solcast_today",
+            [{"period_start": "2026-12-10T19:00:00", "pv_estimate": 0}],
+        )
+        return wired(
+            now=now,
+            soc=soc,
+            demand_window_active=True,
+            solar_power_kw=0.0,
+            load_power_kw=1.0,
+            battery_power_kw=0.0,
+            **overrides,
+        )
+
+    return run
+
+
+def _window_plan(start: datetime, slots: int) -> list[dict]:
+    return [
+        {
+            **_slot(dw=True),
+            "timestamp_iso": (start + timedelta(minutes=15 * i)).isoformat(),
+            "slot_interval_minutes": 15,
+        }
+        for i in range(slots)
+    ]
+
+
+class TestDemandWindowSignal:
+    def test_covered_window_holds(self, window):
+        data = window(soc=80.0)
+
+        assert data.load_shift_signal == "HOLD"
+        assert (
+            data.load_shift_reason
+            == "Demand window active - the plan covers the window"
+        )
+        assert data.load_shift_window_spare_kwh == pytest.approx(4.6, abs=0.1)
+        assert data.load_shift_reduce_latched_until is None
+
+    def test_short_window_reduces_load(self, window):
+        data = window(soc=30.0)
+
+        assert data.load_shift_signal == "REDUCE_LOAD"
+        assert data.load_shift_window_spare_kwh < 0
+        assert "under the 1.0 kWh margin" in data.load_shift_reason
+        assert data.load_shift_recommended_duration_minutes == 180
+        assert data.load_shift_reduce_latched_until == WINDOW_END
+
+    def test_margin_decides_the_edge(self, window, computation_engine):
+        """About 0.5 kWh spare: under the default 1 kWh margin, over a 0 margin."""
+        assert window(soc=47.3).load_shift_signal == "REDUCE_LOAD"
+
+        computation_engine.entry.options["load_shift_margin_kwh"] = 0.0
+        assert window(soc=47.3).load_shift_signal == "HOLD"
+
+    def test_latched_reduce_survives_a_covered_plan(self, window):
+        """A consumer's back-off removes the shortfall; the signal does not flap."""
+        data = window(soc=80.0, load_shift_reduce_latched_until=WINDOW_END)
+
+        assert data.load_shift_signal == "REDUCE_LOAD"
+        assert data.load_shift_recommended_duration_minutes == 180
+        assert data.load_shift_window_spare_kwh > 1.0
+
+    def test_latch_ends_with_the_window(self, window):
+        past = EVENING - timedelta(minutes=1)
+        data = window(soc=80.0, load_shift_reduce_latched_until=past)
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_reduce_latched_until is None
+
+    def test_outside_the_window_the_latch_clears_and_meanings_stay(self, wired):
+        data = wired(
+            load_shift_reduce_latched_until=WINDOW_END,
+            load_shift_window_spare_kwh=-2.0,
+        )
+
+        assert data.load_shift_reduce_latched_until is None
+        assert data.load_shift_window_spare_kwh is None
+        assert data.load_shift_signal == "MAINTAIN_LOAD"
+
+    def test_no_forecast_is_hold(self, window):
+        data = window(soc=30.0, solcast_today=[])
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_reason == "Demand window active - maintain current loads"
+        assert data.load_shift_window_spare_kwh is None
+
+    def test_no_load_history_is_hold(self, window, computation_engine):
+        computation_engine._excess_solar_signals._recent_load_1hr_getter = lambda: 0.0
+
+        data = window(soc=30.0)
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh is None
+
+    def test_unknown_soc_is_hold(self, window):
+        data = window(soc=0.0)
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh is None
+
+    def test_forecast_error_is_hold(self, window, monkeypatch):
+        def boom(*args, **kwargs):
+            raise ValueError("bad forecast")
+
+        monkeypatch.setattr(
+            "custom_components.localshift.engine.excess_solar_signals."
+            "get_solar_for_15min_slot",
+            boom,
+        )
+
+        data = window(soc=30.0)
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh is None
+
+    def test_window_end_comes_from_the_plan(self, window):
+        """Plan window ends 20:00: one hour of load, so 40% covers it."""
+        plan = _window_plan(EVENING, 4)
+
+        assert window(soc=40.0, optimizer_decisions=plan).load_shift_signal == "HOLD"
+        assert window(soc=40.0).load_shift_signal == "REDUCE_LOAD"
+
+    def test_window_end_skips_past_and_malformed_slots(self, window):
+        past = _window_plan(EVENING - timedelta(hours=2), 4)
+        bad = [{**_slot(dw=True), "timestamp_iso": "not a time"}]
+        plan = [_slot(), *past, *bad, *_window_plan(EVENING, 4)]
+
+        data = window(soc=80.0, optimizer_decisions=plan)
+
+        assert data.load_shift_signal == "HOLD"
+        assert data.load_shift_window_spare_kwh == pytest.approx(
+            window(soc=80.0).load_shift_window_spare_kwh + 2.0, abs=0.1
+        )
+
+    def test_window_end_rolls_to_tomorrow_when_clock_end_passed(self, window):
+        late = datetime(2026, 12, 10, 22, 30, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+
+        data = window(now=late, soc=30.0)
+
+        assert data.load_shift_reduce_latched_until == WINDOW_END + timedelta(days=1)
+
+
+class TestWindowSignalDirect:
+    def test_now_defaults_to_the_wall_clock(self):
+        data = CoordinatorData()
+        end = datetime.now(tz=UTC) + timedelta(hours=2)
+
+        signal, kw, _, _, _ = ExcessSolarEngine._window_signal(
+            data, None, -1.0, end, 1.0
+        )
+
+        assert (signal, kw) == ("REDUCE_LOAD", -1.0)
+        assert data.load_shift_reduce_latched_until == end
+
+    def test_now_defaults_without_a_window_end(self):
+        signal, kw, _, _, _ = ExcessSolarEngine._window_signal(
+            CoordinatorData(), None, None, None, 1.0
+        )
+
+        assert (signal, kw) == ("HOLD", 0.0)

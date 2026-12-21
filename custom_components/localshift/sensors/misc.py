@@ -60,6 +60,7 @@ class LoadShiftSignalSensor(LocalShiftSensorBase):
             "recommended_additional_kw": round(d.load_shift_recommended_kw, 1),
             "recommended_duration_minutes": d.load_shift_recommended_duration_minutes,
             "signal_reason": d.load_shift_reason,
+            "window_spare_kwh": d.load_shift_window_spare_kwh,
             "signal_confidence": d.load_shift_confidence,
             "current_excess_rate_kw": round(d.current_excess_rate_kw, 2),
             "grid_charge_risk": d.grid_charge_risk,

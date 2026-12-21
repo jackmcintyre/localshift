@@ -179,6 +179,10 @@ DEFAULT_AWAY_ENTITY = ""
 # 10-80; the Tesla firmware silently clamps 81-99 to 80
 # (BACKUP_RESERVE_MAX_VALID), so the slider's own max matches that ceiling
 # rather than allowing a value the hardware would rewrite underneath it.
+CONF_LOAD_SHIFT_MARGIN = "load_shift_margin_kwh"
+DEFAULT_LOAD_SHIFT_MARGIN = (
+    1.0  # kWh left spare at window end before REDUCE_LOAD (#1390)
+)
 CONF_AWAY_RESERVE = "away_reserve"
 DEFAULT_AWAY_RESERVE = 30
 AWAY_RESERVE_MIN = 10
@@ -468,6 +472,13 @@ THRESHOLD_RANGES = {
         "step": 0.05,
         "unit": "",
         "icon": "mdi:battery-architect",
+    },
+    CONF_LOAD_SHIFT_MARGIN: {
+        "min": 0.0,
+        "max": 5.0,
+        "step": 0.1,
+        "unit": "kWh",
+        "icon": "mdi:battery-alert-variant-outline",
     },
     CONF_AWAY_RESERVE: {
         "min": AWAY_RESERVE_MIN,

@@ -14,6 +14,7 @@ from ..const import (
     BATTERY_CAPACITY_KWH,
     CHARGE_EFFICIENCY,
     CHARGE_RATE_SOLAR_KW,
+    DEFAULT_LOAD_SHIFT_MARGIN,
     DISCHARGE_EFFICIENCY,
 )
 from ..coordinator.data import CoordinatorData
@@ -29,6 +30,89 @@ MIN_INCREASE_LEAD_MINUTES = 15
 
 PLAN_GRID_CHARGE_REASON = "Plan buys grid energy before the demand window"
 PLAN_TOP_UP_REASON = "Plan tops up from the grid to reach the demand-window target"
+
+
+WINDOW_LOAD_HALF_LIFE_HOURS = 1.0
+"""Hours for the recent load's departure from the profile to halve (#1390)."""
+
+WINDOW_HOLD_REASON = "Demand window active - maintain current loads"
+WINDOW_COVERED_REASON = "Demand window active - the plan covers the window"
+
+WINDOW_SLOT_MINUTES = 15
+
+
+def window_spare_kwh(
+    now: datetime,
+    window_end: datetime,
+    soc_pct: float,
+    floor_pct: float,
+    load_kw_at: Callable[[datetime], float],
+    solar_kwh_at: Callable[[datetime], float],
+) -> float:
+    """Energy the battery has left at the window's end, after any shortfall (#1390).
+
+    Walks the battery from ``now`` to ``window_end`` in 15-minute slots: solar
+    first covers the house, a surplus charges the battery (to its capacity, at
+    the solar charge rate), a deficit is drawn from the energy above the floor.
+    Whatever the battery cannot cover once it reaches the floor is unmet, which
+    is what would be bought from the grid. The result is the usable energy still
+    above the floor at the end, minus the unmet energy: negative when short.
+
+    ``solar_kwh_at(slot_start)`` is the forecast energy of a whole 15-minute
+    slot; the last slot is cut to the window's end.
+    """
+    capacity = BATTERY_CAPACITY_KWH
+    floor_kwh = floor_pct / 100 * capacity
+    stored_kwh = soc_pct / 100 * capacity
+    unmet_kwh = 0.0
+    slot = timedelta(minutes=WINDOW_SLOT_MINUTES)
+    start = now
+    while start < window_end:
+        step = min(slot, window_end - start)
+        scale = step / slot
+        net_kwh = solar_kwh_at(start) * scale - load_kw_at(start) * (
+            step.total_seconds() / 3600
+        )
+        if net_kwh >= 0:
+            room_kwh = (capacity - stored_kwh) / CHARGE_EFFICIENCY
+            charge_kwh = min(
+                net_kwh,
+                CHARGE_RATE_SOLAR_KW * step.total_seconds() / 3600,
+                max(0.0, room_kwh),
+            )
+            stored_kwh += charge_kwh * CHARGE_EFFICIENCY
+        else:
+            draw_kwh = -net_kwh / DISCHARGE_EFFICIENCY
+            available_kwh = max(0.0, stored_kwh - floor_kwh)
+            if draw_kwh <= available_kwh:
+                stored_kwh -= draw_kwh
+            else:
+                unmet_kwh += (draw_kwh - available_kwh) * DISCHARGE_EFFICIENCY
+                stored_kwh -= available_kwh
+        start += step
+    return max(0.0, stored_kwh - floor_kwh) * DISCHARGE_EFFICIENCY - unmet_kwh
+
+
+def window_load_kw_at(
+    now: datetime,
+    recent_load_kw: float,
+    profile_kw: Callable[[int], float],
+) -> Callable[[datetime], float]:
+    """In-window load estimate: the recent actual load, fading into the profile (#1390).
+
+    The profile gives the load for each hour. The gap between the recent actual
+    load and the profile for the current hour is carried forward and halves every
+    ``WINDOW_LOAD_HALF_LIFE_HOURS``, so a hot afternoon's load is not assumed to
+    last until the window ends, and a quiet one is not either.
+    """
+    gap_kw = recent_load_kw - profile_kw(now.hour)
+
+    def load_kw_at(slot_start: datetime) -> float:
+        hours_ahead = max(0.0, (slot_start - now).total_seconds() / 3600)
+        fade = 0.5 ** (hours_ahead / WINDOW_LOAD_HALF_LIFE_HOURS)
+        return max(0.0, profile_kw(slot_start.hour) + gap_kw * fade)
+
+    return load_kw_at
 
 
 def floor_kw(kw: float) -> float:
@@ -531,6 +615,46 @@ class ExcessSolarEngine:
             return None
         return "INCREASE_LOAD", recommended_kw, duration, reason, confidence
 
+    @staticmethod
+    def _window_signal(
+        data: CoordinatorData,
+        now: datetime | None,
+        spare_kwh: float | None,
+        window_end: datetime | None,
+        margin_kwh: float,
+    ) -> tuple[str, float, int, str, str]:
+        """REDUCE_LOAD or HOLD inside the demand window (#1390).
+
+        REDUCE_LOAD only when the plan leaves less than the margin above the floor
+        at the window's end, and then it stays until the window ends: a consumer's
+        back-off removes the shortfall, and the signal must not flap back with it.
+        An unknown answer is HOLD, which asks nothing of a consumer.
+        """
+        now = now or datetime.now(tz=window_end.tzinfo if window_end else None)
+        latched_until = data.load_shift_reduce_latched_until
+        if latched_until is not None and now < latched_until:
+            return (
+                "REDUCE_LOAD",
+                -1.0,
+                max(1, int((latched_until - now).total_seconds() // 60)),
+                "Demand window active - the plan fell short; reducing until it ends",
+                "high",
+            )
+        data.load_shift_reduce_latched_until = None
+        if spare_kwh is None or window_end is None:
+            return "HOLD", 0.0, 0, WINDOW_HOLD_REASON, "high"
+        if spare_kwh < margin_kwh:
+            data.load_shift_reduce_latched_until = window_end
+            return (
+                "REDUCE_LOAD",
+                -1.0,
+                max(1, int((window_end - now).total_seconds() // 60)),
+                f"Demand window active - {spare_kwh:.1f} kWh spare at its end, "
+                f"under the {margin_kwh:.1f} kWh margin",
+                "high",
+            )
+        return "HOLD", 0.0, 0, WINDOW_COVERED_REASON, "high"
+
     def _compute_load_shift_signal(
         self,
         data: CoordinatorData,
@@ -543,6 +667,9 @@ class ExcessSolarEngine:
         plan_grid_charge: bool = False,
         plan_shortfall_charge: bool = False,
         now: datetime | None = None,
+        window_spare_kwh: float | None = None,
+        window_end: datetime | None = None,
+        window_margin_kwh: float = DEFAULT_LOAD_SHIFT_MARGIN,
     ) -> tuple[str, float, int, str, str]:
         """Determine the load shift signal based on current state and forecast.
 
@@ -561,6 +688,10 @@ class ExcessSolarEngine:
             plan_shortfall_charge: One of those charges is a top-up to reach the
                 window-entry target, so the signal reduces load
             now: The cycle's time (defaults to the wall clock)
+            window_spare_kwh: Energy left above the floor at the window's end,
+                negative when short, or None when it could not be computed
+            window_end: When the active demand window ends
+            window_margin_kwh: Spare energy below which the window reads REDUCE_LOAD
 
         Returns:
             (signal, recommended_kw, duration_minutes, reason, confidence)
@@ -568,13 +699,10 @@ class ExcessSolarEngine:
         """
         # HOLD conditions (highest priority)
         if data.demand_window_active:
-            return (
-                "HOLD",
-                0.0,
-                0,
-                "Demand window active - maintain current loads",
-                "high",
+            return self._window_signal(
+                data, now, window_spare_kwh, window_end, window_margin_kwh
             )
+        data.load_shift_reduce_latched_until = None
 
         if data.manual_override:
             return "HOLD", 0.0, 0, "Manual override active", "high"
