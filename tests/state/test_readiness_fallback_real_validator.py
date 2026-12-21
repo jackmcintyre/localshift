@@ -104,6 +104,7 @@ _SITE_IDS = {
     "teslemetry_operation_mode": "select.site_operation_mode",
     "teslemetry_backup_reserve": "number.site_backup_reserve",
     "teslemetry_allow_export": "select.site_allow_export",
+    "teslemetry_allow_charging_from_grid": "switch.site_allow_charging_from_grid",
     "pricing_general_price": "sensor.general_price",
     "pricing_feed_in_price": "sensor.feed_in_price",
 }
@@ -137,6 +138,7 @@ def test_f8_price_outage_falls_back_to_self_consumption(health_check_before_conf
         "select.site_operation_mode": "backup",
         "number.site_backup_reserve": "80",
         "select.site_allow_export": "pv_only",
+        "switch.site_allow_charging_from_grid": "off",
         "sensor.general_price": "0.08",
         "sensor.feed_in_price": "0.02",
     }

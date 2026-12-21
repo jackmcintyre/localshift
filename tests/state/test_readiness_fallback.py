@@ -690,6 +690,7 @@ _SITE_IDS = {
     "teslemetry_operation_mode": "select.site_operation_mode",
     "teslemetry_backup_reserve": "number.site_backup_reserve",
     "teslemetry_allow_export": "select.site_allow_export",
+    "teslemetry_allow_charging_from_grid": "switch.site_allow_charging_from_grid",
     "pricing_general_price": "sensor.general_price",
     "pricing_feed_in_price": "sensor.feed_in_price",
 }
@@ -704,6 +705,7 @@ class _Site:
             "select.site_operation_mode": "autonomous",
             "number.site_backup_reserve": "50",
             "select.site_allow_export": "pv_only",
+            "switch.site_allow_charging_from_grid": "off",
             "sensor.general_price": "0.20",
             "sensor.feed_in_price": "0.05",
         }
