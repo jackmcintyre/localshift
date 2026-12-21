@@ -2034,6 +2034,16 @@ class StateMachine:
                 transition_success = await self._run_dispatch(
                     target, data, config, dry_run
                 )
+                if (
+                    not transition_success
+                    and self._battery_controller.stopped_by_dry_run is True
+                ):
+                    # Issue #1374: Dry Run went on mid-recipe and the controller
+                    # stopped it. Not a failure to report or retry, as for a
+                    # recipe a manual write superseded (#1368): the commanded
+                    # mode stays put, and the retry and health check correct any
+                    # half-applied step once Dry Run is off again.
+                    self._recipe_superseded = True
                 if transition_success:
                     self._update_transition_reserves(config)
                     self._proactive_export_reserve_soc = (

@@ -55,9 +55,7 @@ def battery_controller(mock_hass, mock_get_entity_id):
     def get_option(key, default=None):
         return options.get(key, default)
 
-    return BatteryController(
-        mock_hass, mock_get_entity_id, get_option_func=get_option
-    )
+    return BatteryController(mock_hass, mock_get_entity_id, get_option_func=get_option)
 
 
 @pytest.fixture
@@ -1454,3 +1452,163 @@ def test_planner_and_controller_read_the_same_fresh_soc(
         ("sensor.tesla_powerwall_soc",),
         ("sensor.tesla_powerwall_soc",),
     ]
+
+
+class TestDryRunMidRecipe:
+    """Issue #1374: a recipe re-reads Dry Run before each write."""
+
+    @pytest.mark.asyncio
+    async def test_reserve_retry_is_skipped_once_dry_run_is_on(
+        self, mock_hass, mock_get_entity_id
+    ):
+        dry = {"on": False}
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: dry["on"]
+        )
+        controller._service_client.set_backup_reserve = AsyncMock(return_value=True)
+
+        assert await controller._retry_reserve_write(100) is True
+        dry["on"] = True
+        assert await controller._retry_reserve_write(100) is False
+        controller._service_client.set_backup_reserve.assert_awaited_once_with(100)
+
+    @pytest.mark.asyncio
+    async def test_steps_stop_when_dry_run_goes_on_between_them(
+        self, mock_hass, mock_get_entity_id
+    ):
+        from custom_components.localshift.integration.controller import (
+            TransitionExpectation,
+            TransitionRecipe,
+            TransitionStep,
+        )
+
+        dry = {"on": False}
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: dry["on"]
+        )
+        ran: list[int] = []
+
+        async def first() -> bool:
+            ran.append(1)
+            dry["on"] = True
+            return True
+
+        async def second() -> bool:
+            ran.append(2)
+            return True
+
+        recipe = TransitionRecipe(
+            name="t",
+            steps=(TransitionStep(first, "f1"), TransitionStep(second, "f2")),
+            expectation=TransitionExpectation(
+                operation_mode="self_consumption", backup_reserve=10
+            ),
+        )
+        assert await controller._run_transition(recipe) is False
+        assert ran == [1]
+
+    def test_unwired_controller_never_reads_dry_run_on(
+        self, mock_hass, mock_get_entity_id
+    ):
+        assert BatteryController(mock_hass, mock_get_entity_id)._dry_run_now() is False
+
+
+class TestDryRunStopReason:
+    """Issue #1374: the controller says why a recipe stopped."""
+
+    @pytest.mark.asyncio
+    async def test_flag_set_by_the_step_check_and_cleared_next_run(
+        self, mock_hass, mock_get_entity_id
+    ):
+        from custom_components.localshift.integration.controller import (
+            TransitionExpectation,
+            TransitionRecipe,
+            TransitionStep,
+        )
+
+        dry = {"on": True}
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: dry["on"]
+        )
+
+        async def ok() -> bool:
+            return True
+
+        recipe = TransitionRecipe(
+            name="t",
+            steps=(TransitionStep(ok, "f"),),
+            expectation=TransitionExpectation(
+                operation_mode="self_consumption", backup_reserve=10
+            ),
+        )
+        assert await controller._run_transition(recipe) is False
+        assert controller.stopped_by_dry_run is True
+        dry["on"] = False
+        controller._validator.validate_transition = AsyncMock(return_value=True)
+        assert await controller._run_transition(recipe) is True
+        assert controller.stopped_by_dry_run is False
+
+    @pytest.mark.asyncio
+    async def test_a_failed_step_is_not_a_dry_run_stop(
+        self, mock_hass, mock_get_entity_id
+    ):
+        from custom_components.localshift.integration.controller import (
+            TransitionExpectation,
+            TransitionRecipe,
+            TransitionStep,
+        )
+
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: False
+        )
+
+        async def bad() -> bool:
+            return False
+
+        recipe = TransitionRecipe(
+            name="t",
+            steps=(TransitionStep(bad, "f"),),
+            expectation=TransitionExpectation(
+                operation_mode="self_consumption", backup_reserve=10
+            ),
+        )
+        assert await controller._run_transition(recipe) is False
+        assert controller.stopped_by_dry_run is False
+
+    @pytest.mark.asyncio
+    async def test_a_client_retry_stop_is_a_dry_run_stop(
+        self, mock_hass, mock_get_entity_id
+    ):
+        from custom_components.localshift.integration.controller import (
+            TransitionExpectation,
+            TransitionRecipe,
+            TransitionStep,
+        )
+
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: False
+        )
+
+        async def client_stopped() -> bool:
+            controller._service_client.dry_run_stopped = True
+            return False
+
+        recipe = TransitionRecipe(
+            name="t",
+            steps=(TransitionStep(client_stopped, "f"),),
+            expectation=TransitionExpectation(
+                operation_mode="self_consumption", backup_reserve=10
+            ),
+        )
+        assert await controller._run_transition(recipe) is False
+        assert controller.stopped_by_dry_run is True
+
+    @pytest.mark.asyncio
+    async def test_reserve_retry_skip_marks_the_stop(
+        self, mock_hass, mock_get_entity_id
+    ):
+        controller = BatteryController(
+            mock_hass, mock_get_entity_id, get_dry_run=lambda: True
+        )
+        assert await controller._retry_reserve_write(100) is False
+        assert controller.stopped_by_dry_run is True

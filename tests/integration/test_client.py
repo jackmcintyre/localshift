@@ -107,3 +107,23 @@ async def test_manual_write_queued_behind_a_hung_call_finishes_and_releases_the_
     assert not machine.in_mode_transition
     await asyncio.wait_for(machine._evaluate_lock.acquire(), timeout=1)
     machine._evaluate_lock.release()
+
+
+async def test_grid_charging_retries_stop_once_dry_run_goes_on(monkeypatch) -> None:
+    """Issue #1374: no identical call lands after Dry Run goes on."""
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    hass = MagicMock()
+    hass.services.async_call = AsyncMock()
+    hass.states.get.return_value = None  # never reflects: forces the retry loop
+    dry = {"on": False}
+
+    async def _on_after_first(*_a, **_k) -> None:
+        dry["on"] = True
+
+    hass.services.async_call.side_effect = _on_after_first
+    client = PowerwallServiceClient(
+        hass, lambda key: f"entity.{key}", lambda: dry["on"]
+    )
+    assert await client.set_grid_charging_allowed(True) is False
+    assert hass.services.async_call.await_count == 1
+    assert client.dry_run_stopped is True
