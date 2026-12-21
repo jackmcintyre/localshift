@@ -4,7 +4,8 @@ How much longer LocalShift can wait before surplus solar alone must start
 charging the battery to reach the demand-window target on time. One consumer in
 ``OptimizerFacade``: when to release Tesla's midday hold with a solar-only nudge
 (the slack has fallen under ``precharge_runway_margin_min``: as late as is safe).
-None (solar alone is not known to reach target) leaves everything as on main.
+None (solar alone is not known to reach target) never latches a nudge; in a
+recognised hold the facade still waits, and the backstops cover a shortfall.
 
 Pure function of the slots the planner already built, so the bias and live
 cloud corrections the facade applies to solar are already in it.
@@ -90,8 +91,8 @@ def solar_topup_slack_min(
 
     None means "solar alone is not known to reach target": the surplus does not
     cover the gap even starting now, there is no demand window in the horizon,
-    or the battery constants are degenerate. Callers treat None exactly as they
-    did before #1282 existed, so the grid stays available.
+    or the battery constants are degenerate. A recognised hold treats None as
+    "wait", not as a nudge; the backstops run first and still cover a shortfall.
     """
     if (
         terminal_penalty_idx is None

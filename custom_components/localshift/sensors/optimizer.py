@@ -207,6 +207,8 @@ class OptimizerSummarySensor(LocalShiftSensorBase):
             # Issue #1282: Tesla's midday hold, whether the committed boost is
             # solar-only, and how long a solar-only top-up can still wait.
             "tesla_hold_active": getattr(d, "tesla_hold_active", False),
+            "tesla_hold_branch": getattr(d, "tesla_hold_branch", None),
+            "tesla_hold_slack_min": getattr(d, "tesla_hold_slack_min", None),
             "boost_solar_only": getattr(d, "boost_solar_only", False),
             "solar_topup_slack_min": _resolve_optional(
                 summary, d, "solar_topup_slack_min", None

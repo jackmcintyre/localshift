@@ -158,6 +158,7 @@ class OptimizerFacade:
         # A planned charge won a blind cycle: keep yielding to the plan while it
         # keeps charging, so slack flickering None/number cannot flap the mode.
         self._plan_won: bool = False
+        self._last_hold_branch: str | None = None
         # This cycle the latched nudge stood aside for the plan: its release commit
         # is the plan winning, not a backstop release (decision-log source).
         self._yielded_to_plan: bool = False
@@ -974,7 +975,8 @@ class OptimizerFacade:
         """``solar_topup_slack_min`` as a number, or None when it is not known.
 
         Issue #1282. None means forecast surplus alone is not known to reach target
-        before the DW, so an unreadable forecast keeps the grid available, as before.
+        before the DW. In a recognised hold that is still a wait (the backstops cover
+        a true shortfall); it only prevents a nudge from latching.
         """
         slack = getattr(optimizer_config, "solar_topup_slack_min", None)
         if isinstance(slack, bool) or not isinstance(slack, int | float):
@@ -1009,8 +1011,11 @@ class OptimizerFacade:
 
         Returns ``(mode, waiting)``. ``mode`` is BOOST_CHARGING when the solar-only
         nudge must be committed this cycle. ``waiting`` is True while the hold is
-        recognised and solar can still close the gap later: no planned top-up toward
-        target yet. The backstops are not stood down; they always run first.
+        recognised and waiting is permitted: no planned top-up toward target yet.
+        That holds both while solar can still close the gap later and when the solar
+        slack is unknown (solar alone is not known to reach target): the backstops
+        are not stood down, they always run first and still cover a true shortfall,
+        so the plan's own cost-driven grid charge must not pre-empt the hold.
 
         Timing is the owner's decision on #1282, "as late as safe": the nudge fires
         once ``solar_topup_slack_min`` (how long a solar-only top-up can still wait)
@@ -1028,7 +1033,6 @@ class OptimizerFacade:
           trusted. No nudge latches and a planned top-up is not held back. A
           nudge already latched is kept (the blind spot is transient as SOC
           moves), but a planned GRID_CHARGING always wins that cycle.
-        * solar alone cannot reach target.
         * the nudge is not permitted (``_nudge_permitted``): main's backstop
           context and price-ceiling checks, plus an import price above 0.
         * the margin is 0, the operator's off switch for the runway arm: hold
@@ -1072,18 +1076,14 @@ class OptimizerFacade:
             margin = float(
                 getattr(optimizer_config, "precharge_runway_margin_min", 0.0) or 0.0
             )
-            if (
-                not held
-                or backstop_firing
-                or margin <= 0.0
-                or slack is None
-                or blind
-                or self._nudge_spent
-                or not permitted
-            ):
-                return None, False
-            if slack >= margin:
+            branch = self._unlatched_hold_branch(
+                held, backstop_firing, margin, slack, blind, permitted
+            )
+            self._note_hold_branch(data, branch, slack)
+            if branch == "wait":
                 return None, True
+            if branch != "nudge":
+                return None, False
 
             self._nudge_holding = True
             _LOGGER.warning(
@@ -1104,6 +1104,60 @@ class OptimizerFacade:
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("Tesla hold check failed (non-fatal): %s", exc)
             return None, False
+
+    def _unlatched_hold_branch(
+        self,
+        held: bool,
+        backstop_firing: bool,
+        margin: float,
+        slack: float | None,
+        blind: bool,
+        permitted: bool,
+    ) -> str:
+        """Which branch an unlatched hold cycle takes (issue #1282).
+
+        ``wait``: recognised, not blind, waiting permitted: no planned top-up
+        toward target yet. That includes an unknown solar slack: with solar alone
+        not known to reach target by the demand window, the plan's own grid charge
+        must not pre-empt the hold either, because the backstops already ran first
+        and still cover a true shortfall. ``nudge``: slack is under the margin, so
+        release the hold now. Anything else keeps main's behaviour.
+        """
+        if not held:
+            return "no_hold"
+        if backstop_firing:
+            return "backstop"
+        if margin <= 0.0:
+            return "margin_off"
+        if blind:
+            return "blind"
+        if self._nudge_spent:
+            return "spent"
+        if not permitted:
+            return "not_permitted"
+        if slack is None or slack >= margin:
+            return "wait"
+        return "nudge"
+
+    def _note_hold_branch(
+        self, data: CoordinatorData, branch: str, slack: float | None
+    ) -> None:
+        """Expose the hold branch and solar slack; log a change of branch.
+
+        The optimizer sensor's attributes are too large for the recorder, so the
+        slack and branch are invisible in history; the decision log is not.
+        """
+        data.tesla_hold_branch = branch
+        data.tesla_hold_slack_min = slack
+        if branch == self._last_hold_branch:
+            return
+        self._last_hold_branch = branch
+        if branch == "no_hold":
+            return
+        shown = "unknown" if slack is None else f"{slack:.0f} min"
+        self._log_decision(
+            data, f"Tesla hold branch: {branch} (solar top-up slack {shown})."
+        )
 
     def _nudge_permitted(self, data: CoordinatorData, optimizer_config: Any) -> bool:
         """The nudge may force BOOST only where main's backstops could (issue #1282).
@@ -1199,6 +1253,9 @@ class OptimizerFacade:
         self._end_nudge(reason)
         self._nudge_spent = False
         data.tesla_hold_active = False
+        data.tesla_hold_branch = None
+        data.tesla_hold_slack_min = None
+        self._last_hold_branch = None
 
     @staticmethod
     def _runway_slack(optimizer_config: Any) -> float | None:
