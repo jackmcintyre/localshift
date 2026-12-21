@@ -6,7 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.core import Context
 
-from custom_components.localshift.const import SWITCH_AUTOMATION_ENABLED, BatteryMode
+from custom_components.localshift.const import (
+    SWITCH_AUTOMATION_ENABLED,
+    SWITCH_DRY_RUN,
+    BatteryMode,
+)
 from custom_components.localshift.coordinator import LocalShiftCoordinator
 from custom_components.localshift.integration.controller import BatteryController
 from custom_components.localshift.select import BatteryModeSelect
@@ -289,3 +293,40 @@ async def test_no_recipe_starts_while_a_manual_write_waits() -> None:
     assert machine._recipe_superseded is True
     assert powerwall.writes == []
     machine._manual_waiters = 0
+
+
+# --- Issue #1320: Dry Run means no path writes to the battery ---------------
+
+
+@pytest.mark.parametrize("path", ["automation_switch_off", "select_pick"])
+async def test_dry_run_writes_nothing_to_the_battery(path) -> None:
+    coordinator, machine, powerwall, select, switch, notifications = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+
+    if path == "automation_switch_off":
+        await switch.async_turn_off()
+        assert coordinator.get_switch_state(SWITCH_AUTOMATION_ENABLED) is False
+        notifications.send_automation_disabled_notification.assert_awaited_once()
+        notifications.send_transition_failed_notification.assert_not_called()
+    else:
+        await select.async_select_option("grid_charging")
+        assert machine._commanded_mode == BatteryMode.GRID_CHARGING
+
+    assert powerwall.writes == []
+    assert powerwall.hw["operation_mode"] == "self_consumption"
+    assert powerwall.hw["backup_reserve"] == 10
+
+
+async def test_dry_run_failed_pick_rollback_writes_nothing() -> None:
+    """The #1366 undo restores options only; it never writes the battery."""
+    coordinator, _machine, powerwall, select, _switch, _n = _rig(
+        BatteryMode.GRID_CHARGING
+    )
+    coordinator.set_switch_state(SWITCH_DRY_RUN, True)
+    coordinator.async_set_battery_mode = AsyncMock(return_value=False)
+
+    await select.async_select_option("grid_charging")
+
+    assert powerwall.writes == []

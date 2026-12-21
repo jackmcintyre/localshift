@@ -1776,7 +1776,7 @@ class StateMachine:
                 return False
 
         if not await self._battery_controller.set_proactive_export_reserve(
-            new_reserve, False
+            new_reserve, self._get_switch_state("dry_run")
         ):
             _LOGGER.warning(
                 "PROACTIVE_EXPORT reserve step %.1f%% -> %.1f%% failed (SOC=%.1f%%)",
@@ -2626,7 +2626,7 @@ class StateMachine:
             return False
 
         success = await self._battery_controller.set_self_consumption_reserve(
-            fresh_reserve
+            fresh_reserve, self._get_switch_state("dry_run")
         )
         if not success:
             _LOGGER.warning(
