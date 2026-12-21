@@ -52,7 +52,71 @@ def plan_data():
     finally:
         rpb._record = original
     logging.disable(logging.NOTSET)
-    return captured["data"]
+    return _fill_histories(captured["data"])
+
+
+def _fill_histories(data):
+    """Run the rolling histories to their real caps, as a long-running house has.
+
+    One replay cycle leaves them nearly empty (2 B), which would let a history
+    attribute become recorded unnoticed. Shapes and caps match the writers:
+    decision_lag_history 50 (state/machine.py), boundary_lag_history 200 per
+    grant source over several sources, forecast_history 200
+    (forecast/history_store.py), decision_log 50.
+    """
+    stamp = "2026-02-16T10:00:00+11:00"
+    data.decision_lag_history = [
+        {
+            "from_mode": "self_consumption",
+            "to_mode": "charge_grid",
+            "command_lag": 1.23,
+            "physical_lag": 4.56,
+            "decision_time": stamp,
+            "command_time": stamp,
+            "observable": True,
+            "timed_out": False,
+        }
+        for _ in range(50)
+    ]
+    entry = {
+        "from_mode": "self_consumption",
+        "to_mode": "charge_grid",
+        "boundary_lag": 12.34,
+        "grant_source": "",
+        "interval_start_utc": "2026-02-15T23:00:00+00:00",
+        "transition_time": stamp,
+    }
+    data.boundary_lag_history = {
+        source: [{**entry, "grant_source": source} for _ in range(200)]
+        for source in ("price", "plan", "backstop", "manual", "unknown")
+    }
+    data.forecast_history = [
+        {
+            "prediction_time": stamp,
+            "target_time": stamp,
+            "offset_minutes": 60,
+            "predicted_soc": 55.5,
+            "predicted_buy_price": 0.2543,
+            "predicted_sell_price": 0.0521,
+        }
+        for _ in range(200)
+    ]
+    data.decision_log = [
+        {
+            "timestamp": stamp,
+            "old_mode": "self_consumption",
+            "new_mode": "charge_grid",
+            "old_mode_display": "Self consumption",
+            "new_mode_display": "Charge from grid",
+            "buy_price": 0.25,
+            "sell_price": 0.05,
+            "soc": 55,
+            "effective_threshold": 0.2,
+            "reason": "Cheap import window, charging towards the target",
+        }
+        for _ in range(50)
+    ]
+    return data
 
 
 def _sensor_classes() -> list[type[LocalShiftSensorBase]]:
@@ -118,6 +182,12 @@ def test_every_sensors_recorded_attributes_stay_under_the_limit(plan_data) -> No
     assert not too_big, f"recorded attributes near/over the limit: {too_big}"
 
 
+def test_the_histories_are_full(plan_data) -> None:
+    assert len(plan_data.decision_lag_history) == 50
+    assert len(plan_data.forecast_history) == 200
+    assert len(plan_data.decision_log) == 50
+
+
 def test_the_two_plan_lists_are_big_live_and_small_recorded(plan_data) -> None:
     """The reason the guard matters: live size is over the limit by design."""
     from custom_components.localshift.sensors.forecast import OptimizerPlanSensor
@@ -133,3 +203,24 @@ def test_the_two_plan_lists_are_big_live_and_small_recorded(plan_data) -> None:
         live = len(json.dumps(attributes, default=str))
         assert live > MAX_STATE_ATTRS_BYTES * 0.9, cls.__name__
         assert _recorded_bytes(cls, dict(attributes)) < 1024, cls.__name__
+
+
+def test_the_rolling_histories_stay_unrecorded(plan_data) -> None:
+    """The rings are 3-5 KB each, so a size check cannot see them going recorded.
+
+    They are unrecorded for churn, not size (#945, #1283): each rewrites a new
+    state_attributes row on every change. Pin that, so recording one fails here.
+    """
+    from custom_components.localshift.sensors.forecast import (
+        DecisionLogSensor,
+        ForecastHistorySensor,
+    )
+    from custom_components.localshift.sensors.status import DecisionLagSensor
+
+    expected = {
+        DecisionLagSensor: {"history", "boundary_lag_history"},
+        DecisionLogSensor: {"history"},
+        ForecastHistorySensor: {"history"},
+    }
+    for cls, attrs in expected.items():
+        assert attrs <= cls._Entity__combined_unrecorded_attributes, cls.__name__
