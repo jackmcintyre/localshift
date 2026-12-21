@@ -18,13 +18,15 @@ from scripts import replay_plan_baseline as rpb
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # Switch on in the capture; solar cannot reach the 95% target in the window.
+# Chosen with tomorrow's sun in the capture (#1302): several earlier picks only
+# failed to reach target because tomorrow replayed as a sunless day.
 SOLAR_CANNOT_REACH = (
     "simulations/replay/2026-08-25.json",
-    "simulations/replay-1119/2026-10-12T161040.json",
+    "simulations/replay-1119/2026-10-12T151530.json",
     # SOC is 100% now but solar-only SOC sits at the floor through the window: the
     # gate counts only SOC inside the window, not the starting SOC.
-    "simulations/replay-1120/2026-10-04T173040.json",
-    "simulations/replay-1120/2026-10-10T190040.json",
+    "simulations/replay-1120/2026-10-06T150540.json",
+    "simulations/replay-1120/2026-10-08T173040.json",
 )
 # Switch on in the capture; solar reaches target in the window.
 SOLAR_REACHES = "simulations/replay/2026-09-03.json"
