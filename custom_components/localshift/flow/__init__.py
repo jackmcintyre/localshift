@@ -354,6 +354,15 @@ class LocalShiftConfigFlow(ConfigFlow, domain=DOMAIN):
 class LocalShiftOptionsFlow(OptionsFlow):
     """Handle options flow for LocalShift."""
 
+    # Pricing source chosen in step 1, held until the mappings step writes it
+    # together with the mappings (#1296): one write is one reload, with
+    # consistent data, and an abandoned form changes nothing.
+    _pending_source: dict[str, Any] | None = None
+
+    def _entry_data_with_pending(self) -> dict[str, Any]:
+        """The entry data as it will be once the held source choice is saved."""
+        return {**self.config_entry.data, **(self._pending_source or {})}
+
     async def _validate_entity_mappings(
         self, entities: dict[str, Any]
     ) -> dict[str, str] | None:
@@ -405,10 +414,7 @@ class LocalShiftOptionsFlow(OptionsFlow):
     ) -> FlowResult:
         """Handle pricing source selection for options flow."""
         if user_input is not None:
-            new_data = {**self.config_entry.data, **user_input}
-            self.hass.config_entries.async_update_entry(
-                self.config_entry, data=new_data
-            )
+            self._pending_source = dict(user_input)
             return await self.async_step_entity_mappings()
 
         current = self.config_entry.data
@@ -442,7 +448,8 @@ class LocalShiftOptionsFlow(OptionsFlow):
                 errors = entity_errors
             else:
                 # Update entry data with new entity mappings
-                new_data = {**self.config_entry.data, **user_input}
+                new_data = {**self._entry_data_with_pending(), **user_input}
+                self._pending_source = None
                 # Issue #1210: Amber Express never reads the forecast mappings
                 # and the form hides them, so the merge above would keep stale
                 # ids. Clear them instead.
@@ -458,8 +465,8 @@ class LocalShiftOptionsFlow(OptionsFlow):
                 # Move to settings step
                 return await self.async_step_settings()
 
-        # Get current entity mappings from data
-        current = self.config_entry.data
+        # Get current entity mappings from data (with a held source choice)
+        current = self._entry_data_with_pending()
 
         # Fetch available services for schema building
         notify_services = await get_notify_services(self.hass)

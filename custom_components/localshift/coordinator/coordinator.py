@@ -106,6 +106,9 @@ class LocalShiftCoordinator:
         """Initialise the coordinator."""
         self.hass = hass
         self.entry = entry
+        # The entry data this coordinator was built from (#1296): a later change
+        # to it (pricing source, entity mappings) needs a reload to take effect.
+        self.setup_entry_data = dict(entry.data)
         self.data = CoordinatorData()
         self._update_callbacks: list[CALLBACK_TYPE] = []
         # Issue #508: temporary battery-power listener for the active watch

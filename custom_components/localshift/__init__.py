@@ -107,6 +107,15 @@ async def _async_options_updated(
     because HA does not fire this listener for an unchanged entry.
     """
     coordinator: LocalShiftCoordinator = entry.runtime_data
+    if dict(entry.data) != coordinator.setup_entry_data:
+        # Issue #1296: the pricing source and entity mappings live in entry.data
+        # and are wired once at start (provider, validator, subscriptions), so a
+        # change there is only half applied until a reload rebuilds all of it.
+        # Option and entity writes change entry.options only, and stay on the
+        # cheap recompute below. The reload re-evaluates on start.
+        _LOGGER.info("LocalShift entry data changed, reloading")
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+        return
     # Reschedule daily summary timer in case demand_window_end changed
     coordinator.reschedule_daily_summary_timer()
     # Reset entity tracking for any changed entities (e.g., weather_entity)
