@@ -93,3 +93,28 @@ def test_random_states_balance(action):
             minutes=rng.choice([5, 30]),
         )
         assert abs(_imbalance(soc, action, slot)) < 1e-6, (soc, slot)
+
+
+def test_grid_charge_caps_solar_into_the_battery_like_hold():
+    """A big surplus is stored at the solar charge rate, not as fast as it arrives;
+    the rest is exported. Otherwise CHARGE_GRID out-charges HOLD by overflowing it."""
+    slot = _slot(solar=3.84, load=0.34)
+    hold_soc, _, hold_export = transition(70.0, PlannerAction.HOLD, slot, CFG)
+    nxt, imp, exp = transition(70.0, PlannerAction.CHARGE_GRID_NORMAL, slot, CFG)
+    hold_stored = (hold_soc - 70.0) / 100 * CAP
+    stored = (nxt - 70.0) / 100 * CAP
+    grid_stored = imp * CFG.charge_efficiency
+    # Solar's share is exactly HOLD's (capped); main stored the whole 3.5 kWh.
+    assert stored - grid_stored == pytest.approx(hold_stored)
+    assert hold_stored <= CFG.solar_charge_rate_kw * 0.5 * CFG.charge_efficiency + 1e-9
+    assert exp == pytest.approx(hold_export)
+    assert abs(_imbalance(70.0, PlannerAction.CHARGE_GRID_NORMAL, slot)) < 1e-6
+
+
+def test_grid_charge_never_beats_hold_on_the_solar_it_stores():
+    slot = _slot(solar=6.0, load=0.2)
+    hold_soc, _, _ = transition(40.0, PlannerAction.HOLD, slot, CFG)
+    for action in (PlannerAction.CHARGE_GRID_NORMAL, PlannerAction.CHARGE_GRID_BOOST):
+        nxt, imp, _ = transition(40.0, action, slot, CFG)
+        solar_part = (nxt - 40.0) / 100 * CAP - imp * CFG.charge_efficiency
+        assert solar_part <= (hold_soc - 40.0) / 100 * CAP + 1e-9
