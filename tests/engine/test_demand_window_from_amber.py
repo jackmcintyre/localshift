@@ -1,7 +1,8 @@
 """Issue #1104: the demand window from Amber Express's per-slot flag.
 
-Ausgrid's demand charge is seasonal and working-weekday only, but the planner
-applied 15:00-21:00 every day by clock. Express's detailed forecast carries
+Ausgrid's demand charge is seasonal (every day for residential customers,
+working weekdays only for small business), but the planner
+applied 15:00-21:00 every day by clock whatever the tariff. Express's detailed forecast carries
 ``demand_window`` on every interval (all false on 2026-10-15, out of season).
 With ``switch.localshift_demand_window_from_amber`` on, that flag decides which
 slots are demand-window slots; a slot without a boolean flag keeps the clock.
