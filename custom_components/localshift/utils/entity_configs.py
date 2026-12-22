@@ -18,6 +18,7 @@ from ..const import (
     CONF_PRICING_PRICE_SPIKE,
     CONF_SOLCAST_FORECAST_TODAY,
     CONF_SOLCAST_FORECAST_TOMORROW,
+    CONF_TESLEMETRY_ALLOW_CHARGING_FROM_GRID,
     CONF_TESLEMETRY_ALLOW_EXPORT,
     CONF_TESLEMETRY_BACKUP_RESERVE,
     CONF_TESLEMETRY_BATTERY_POWER,
@@ -89,6 +90,11 @@ ENTITY_CONFIG: dict[str, dict[str, Any]] = {
         "expected_type": str,
         "valid_values": ["pv_only", "battery_ok"],
         "description": "Export mode",
+    },
+    CONF_TESLEMETRY_ALLOW_CHARGING_FROM_GRID: {
+        "category": EntityCategory.REQUIRED,
+        "expected_type": bool,
+        "description": "Allow charging from grid switch",
     },
     CONF_TESLEMETRY_GRID_SERVICES: {
         "category": EntityCategory.OPTIONAL,
