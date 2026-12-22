@@ -127,3 +127,15 @@ def test_the_control_only_check_ignores_the_switch():
     validator = _validator(states)
 
     assert validator.should_allow_control_writes(log=False)
+
+
+def test_an_unknown_switch_does_not_hold_automation():
+    """Unknown is not a hold for any required entity (it is treated as warmup)."""
+    validator = _validator({
+        **HEALTHY,
+        "switch.site_allow_charging_from_grid": "unknown",
+    })
+
+    assert validator._entity_health[SWITCH_KEY].status is EntityStatus.UNKNOWN
+    assert validator.should_allow_automation(log=False)
+    assert validator.status is not IntegrationStatus.ERROR
