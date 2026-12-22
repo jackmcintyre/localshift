@@ -1158,7 +1158,9 @@ class OptimizerFacade:
         must not pre-empt the hold either, because the backstops already ran first
         and still cover a true shortfall, but only a gap over their deadband
         (``PRECHARGE_BACKSTOP_SHORTFALL_PCT``): at or under it nothing else would
-        catch a short entry, so the plan's own charge goes ahead (``deadband``).
+        catch a short entry, so the plan's own charge goes ahead (``deadband``),
+        except in the live slot within ``NEAR_TARGET_NO_GRID_CHARGE_PCT`` of the
+        target, where the planner no longer offers a grid charge (#1391).
         ``nudge``: slack is at or under the margin, so release the hold now.
         Anything else keeps main's behaviour.
         """

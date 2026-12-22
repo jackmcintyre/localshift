@@ -418,7 +418,7 @@
      "SOC_CEILING_CONSTRAINT": 8,
      "SOLAR_SURPLUS_CAPTURE": 9
     },
-    "states_explored": 4256,
+    "states_explored": 4252,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 42

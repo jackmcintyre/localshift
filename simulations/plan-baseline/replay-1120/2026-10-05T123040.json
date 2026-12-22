@@ -423,7 +423,7 @@
      "SOLAR_SURPLUS_CAPTURE": 10,
      "TARGET_SHORTFALL_RISK": 5
     },
-    "states_explored": 3620,
+    "states_explored": 3616,
     "success": true,
     "terminal_shortfall_pct": 0.0,
     "total_slots": 43

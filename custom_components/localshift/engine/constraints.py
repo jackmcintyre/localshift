@@ -22,6 +22,24 @@ A price at/below ``cheap_threshold × VERY_CHEAP_PRICE_FACTOR`` unconditionally 
 boost charging (a genuine bargain worth filling fast). Shared with the reason-code
 classifier so the "very cheap" boundary agrees everywhere it is applied."""
 
+# Within this many points of the demand-window target, the live decision (slot 0)
+# in self-consumption mode does not charge from the grid unless the price is
+# negative (#1391; an unpriced slot is filled with 0.0, so zero stays gated).
+# Both charge modes park the battery at a reserve at or above its charge, so
+# while they run the battery stops covering the house and
+# the grid carries the whole load at the slot's price, to gain a few points.
+#
+# The trade, stated plainly: each re-plan moves the top-up to a later slot, which
+# is slot 0 on the next cycle and blocked again, so while the charge sits in the
+# band the top-up does not happen. The effective pre-window floor near the target
+# becomes the target minus this band (plus up to one cycle's drain), not the
+# target. That is intended: a few points are not worth importing the whole house
+# load. The band matches the pre-charge backstop's deadband
+# (``PRECHARGE_BACKSTOP_SHORTFALL_PCT``), the shortfall the system already treats
+# as not worth acting on. The hard target floor (#885) does not override it: the
+# floor prunes window-entry states, which later slots can still reach in the plan.
+NEAR_TARGET_NO_GRID_CHARGE_PCT = 5.0
+
 
 def _determine_export_actions(
     soc_pct: float,
@@ -192,6 +210,13 @@ def feasible_actions(
         else config.max_soc_pct
     )
     can_charge = soc_pct < charge_ceiling
+    if (
+        slot_idx == 0
+        and slot.buy_price >= 0
+        and config.optimization_mode == "self_consumption"
+        and soc_pct >= charge_ceiling - NEAR_TARGET_NO_GRID_CHARGE_PCT
+    ):
+        can_charge = False
 
     actions.append(PlannerAction.HOLD)
 
