@@ -23,10 +23,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.localshift.const import BatteryMode
+from custom_components.localshift.const import DEFAULT_ENTITY_IDS, BatteryMode
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.engine.optimizer_facade import OptimizerFacade
 from custom_components.localshift.engine.types import OptimizerConfig, SlotContext
+from custom_components.localshift.integration.controller import BatteryController
 from custom_components.localshift.state.machine import StateMachine
 
 _FACADE = "custom_components.localshift.engine.optimizer_facade"
@@ -1056,24 +1057,57 @@ class TestSolarOnlyHardware:
         )
         assert expected == ("autonomous", 100, expected[2], grid)
 
-    @pytest.mark.parametrize(("switch", "solar_only"), [(False, True), (True, False)])
-    def test_restart_infers_the_solar_only_flag(self, machine, switch, solar_only):
-        """After a restart an inferred BOOST takes the flag from the grid switch,
-        so the health check does not turn a solar-only boost's grid on."""
-        machine._battery_controller._read_bool = MagicMock(return_value=switch)
+    @staticmethod
+    def _machine_reading(switch_state: str | None) -> StateMachine:
+        """A machine whose controller reads a real grid-charging switch state."""
+        entity = DEFAULT_ENTITY_IDS["teslemetry_allow_charging_from_grid"]
+        now = datetime.now(UTC)
+        states = (
+            {}
+            if switch_state is None
+            else {
+                entity: SimpleNamespace(
+                    state=switch_state,
+                    attributes={},
+                    last_updated=now,
+                    last_reported=now,
+                )
+            }
+        )
+        hass = SimpleNamespace(states=SimpleNamespace(get=states.get))
+        controller = BatteryController(
+            hass, lambda key: DEFAULT_ENTITY_IDS.get(key, f"entity.{key}")
+        )
+        return StateMachine(
+            controller,
+            MagicMock(),
+            lambda key: False,
+            lambda key, default=None: default,
+            MagicMock(),
+        )
+
+    @pytest.mark.parametrize(
+        ("switch", "solar_only"),
+        [
+            ("off", True),
+            ("on", False),
+            ("unavailable", False),
+            ("unknown", False),
+            (None, False),
+        ],
+        ids=["off", "on", "unavailable", "unknown", "missing"],
+    )
+    def test_restart_infers_the_solar_only_flag(self, switch, solar_only):
+        """After a restart an inferred BOOST takes the flag from the grid switch:
+        off is solar-only, on is grid, and an unreadable switch means grid."""
         data = _data(boost_solar_only=not solar_only)
         data.force_discharge_active = False
         data.boost_charge_active = True
+
+        machine = self._machine_reading(switch)
+
         assert machine.infer_current_hardware_mode(data) == BatteryMode.BOOST_CHARGING
         assert data.boost_solar_only is solar_only
-
-    def test_restart_with_unreadable_switch_assumes_grid(self, machine):
-        machine._battery_controller._read_bool = MagicMock(return_value=None)
-        data = _data(boost_solar_only=True)
-        data.force_discharge_active = False
-        data.boost_charge_active = True
-        machine.infer_current_hardware_mode(data)
-        assert data.boost_solar_only is False
 
     def test_expected_state_without_data_is_grid_allowed(self, machine):
         assert machine._get_expected_state_for_mode(BatteryMode.BOOST_CHARGING)[3]
