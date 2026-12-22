@@ -387,8 +387,8 @@ def test_amber_express_is_spike_false():
 
 def test_amber_express_demand_window_is_not_a_spike():
     """Issue #1104: Express's demand_window flag is the tariff's demand-charge
-    period. In season (Ausgrid from 1 November) every 15:00-21:00 working-day
-    interval carries demand_window=True with spike_status "none"; none of
+    period. In season (Ausgrid from 1 November) every 15:00-21:00 interval on a
+    charged day carries demand_window=True with spike_status "none"; none of
     them is a price spike."""
     from custom_components.localshift.pricing.provider import AmberExpressProvider
 

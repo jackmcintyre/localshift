@@ -803,7 +803,7 @@ class DPPlanner:
         gap_min = inputs.next_demand_window_gap_min
         try:
             if _no_flagged_window(inputs.config, inputs.slots):
-                # Off-season, a weekend or a holiday: Amber flags no window, so the
+                # Off-season, or any day the tariff does not charge: Amber flags no window, so the
                 # clock gap measures the distance to one that will not open (#1104).
                 # The price block, if any, is the only deadline.
                 status, result = TAIL_NO_CHARGE_WINDOW, main
