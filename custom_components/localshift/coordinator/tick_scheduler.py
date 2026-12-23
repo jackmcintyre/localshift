@@ -58,6 +58,7 @@ class TickScheduler:
         # Moved from coordinator — only TickScheduler reads/writes these
         self._last_solar_power_kw: float | None = None
         self._last_solar_power_timestamp: datetime | None = None
+        self._solar_ticks_unread = 0
 
         # Accumulate-and-flush state for solar backfill attribution.
         # Energy integrated each medium tick is prorated into these wall-clock
@@ -362,6 +363,20 @@ class TickScheduler:
         now = dt_util.now()
         current_power = self._coordinator.data.solar_power_kw
 
+        if not getattr(self._coordinator.data, "solar_power_available", True):
+            # #1312: one unread tick is bridged by the next good one (#893).
+            # More than that is an outage: drop the baseline so it is not
+            # covered time.
+            self._solar_ticks_unread += 1
+            if self._solar_ticks_unread == 1:
+                return
+            self._last_solar_power_timestamp = None
+            self._last_solar_power_kw = None
+            self._flush_completed_periods(tracker, now.astimezone())
+            tracker.evict_stale_pendings()
+            return
+
+        self._solar_ticks_unread = 0
         if self._last_solar_power_timestamp is None:
             self._last_solar_power_timestamp = now
             self._last_solar_power_kw = current_power

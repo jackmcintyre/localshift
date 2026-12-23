@@ -853,6 +853,8 @@ Attributes:
 
 Added in Issue #349. Combines all readiness checks into a single indicator.
 
+An unavailable or unknown backup reserve entity fails the `backup_reserve` check (#1308): decisions are held as for any other missing input, and no charge or discharge mode is inferred from it.
+
 **State:** `ready` or `not_ready`
 
 **Example Data:**
@@ -933,6 +935,7 @@ Attributes:
 |--------|---------|
 | `inactive` | Optimizer runtime plan is not currently active |
 | `no_current_slot` | No forecast slot matches the current time |
+| `no_reading` | The load power sensor is unreadable (#1312); the deviation timers restart |
 | `normal` | Deviation is below all trigger thresholds |
 | `pending` | A sustained or spike breach window is accumulating |
 | `cooldown` | Re-optimization is temporarily blocked after a recent trigger |
@@ -979,6 +982,7 @@ Attributes:
 | `cloud_event` | Currently in cloud event, tracking samples for clearing detection |
 | `clearing_pending` | Clearing detected but 10-min window accumulating |
 | `triggered` | Event threshold exceeded and re-optimization was requested |
+| `no_reading` | The solar power sensor is unreadable (#1312). An event already running is kept, and the onset and clearing timers restart. The outage is also left out of the solar accuracy record |
 
 **Event types:**
 
@@ -1292,7 +1296,7 @@ State: off
 
 **Purpose:** Simple ON/OFF trigger for basic automations - excess solar available.
 
-**State:** `on` when excess solar is available and safe to add load, `off` otherwise
+**State:** `on` when excess solar is available and safe to add load, `off` otherwise. Stays `off`, with no surplus reported, while the load power sensor is unreadable (#1312)
 
 **Example Data:**
 ```

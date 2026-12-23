@@ -467,15 +467,16 @@ class ComputationEngine:
 
     def _detect_hardware_modes(self, data: CoordinatorData) -> None:
         """---- Step 2: Mode detection from Teslemetry state ----"""
+        # An unreadable reserve is not 0%: none of these modes can be claimed.
+        reserve = data.backup_reserve
+        autonomous = data.operation_mode == "autonomous"
         data.force_discharge_active = (
-            data.operation_mode == "autonomous" and data.backup_reserve < 11
+            autonomous and reserve is not None and reserve < 11
         )
         # force_charge_active = ANY charging state (backup OR boost)
-        data.force_charge_active = data.operation_mode == "backup" or (
-            data.operation_mode == "autonomous" and data.backup_reserve > 99
-        )
-        data.boost_charge_active = (
-            data.operation_mode == "autonomous" and data.backup_reserve > 99
+        data.boost_charge_active = autonomous and reserve is not None and reserve > 99
+        data.force_charge_active = (
+            data.operation_mode == "backup" or data.boost_charge_active
         )
 
     def _compute_demand_window_active(

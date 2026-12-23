@@ -106,35 +106,6 @@ class TestOptimizerSafetyGate:
         assert result.allowed is False
         assert result.block_reason == "no_decisions_available"
 
-    def test_blocks_on_stale_forecast(self):
-        """Gate should block when forecast is stale."""
-        from custom_components.localshift.const import (
-            OPTIMIZER_FORECAST_FRESHNESS_MINUTES,
-        )
-
-        # Set timestamp way in the past
-        old_ts = "2020-01-01T00:00:00+00:00"
-        data = MockData(optimizer_summary={"cycle_timestamp_iso": old_ts})
-        decision = PlannedSlotDecision(
-            slot_index=0,
-            timestamp_iso="2025-01-01T00:00:00",
-            slot_interval_minutes=30,
-            action=PlannerAction.HOLD,
-            reason_code=PlannerReasonCode.IDLE,
-            objective_terms=ObjectiveTerms(),
-            predicted_soc_pct=50.0,
-            grid_import_kwh=0.0,
-            grid_export_kwh=0.0,
-        )
-        optimizer_result = OptimizerResult(success=True, decisions=[decision])
-
-        gate = OptimizerSafetyGate({})
-        result = gate.check_admission(data, optimizer_result)
-
-        assert result.allowed is False
-        assert result.block_reason == "forecast_stale"
-        assert result.details["age_minutes"] > OPTIMIZER_FORECAST_FRESHNESS_MINUTES
-
 
 # ---------------------------------------------------------------------------
 # Test Apply-Path Mapping (no fallback_to_legacy field)

@@ -53,6 +53,22 @@ class SolarEventDetector:
             )
             return False
 
+        if not getattr(data, "solar_power_available", True):
+            # #1312: no reading is neither cloud nor recovery. Keep any event
+            # as it is and restart the onset and clearing timers.
+            self._reset_onset_window()
+            self._clearing_started_at = None
+            self._write_diagnostics(
+                data,
+                status="no_reading",
+                triggered=False,
+                event_type=None,
+                actual_kw=None,
+                forecast_kw=forecast_kw,
+                ratio=None,
+            )
+            return False
+
         if self._in_cloud_event:
             ratio = actual_kw / forecast_kw
             return self._handle_cloud_event(data, now, actual_kw, forecast_kw, ratio)
@@ -282,7 +298,7 @@ class SolarEventDetector:
         status: str,
         triggered: bool,
         event_type: str | None,
-        actual_kw: float,
+        actual_kw: float | None,
         forecast_kw: float | None,
         ratio: float | None,
         depressed_avg_kw: float | None = None,
@@ -296,7 +312,7 @@ class SolarEventDetector:
             "status": status,
             "triggered": triggered,
             "event_type": event_type,
-            "actual_kw": round(actual_kw, 3),
+            "actual_kw": round(actual_kw, 3) if actual_kw is not None else None,
             "forecast_kw": round(forecast_kw, 3) if forecast_kw is not None else None,
             "ratio": round(ratio, 4) if ratio is not None else None,
             "cloud_scale_factor": getattr(data, "cloud_event_solar_scale_factor", None),

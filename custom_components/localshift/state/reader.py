@@ -118,16 +118,6 @@ class StateReader:
 
         return default
 
-    def _read_float(self, entity_id: str, default: float = 0.0) -> float:
-        """Read a float value from an entity's state."""
-        state = self.hass.states.get(entity_id)
-        if state is None or state.state in ("unknown", "unavailable"):
-            return default
-        try:
-            return float(state.state)
-        except (ValueError, TypeError):
-            return default
-
     def _read_float_optional(self, entity_id: str) -> float | None:
         """Read a float value from an entity's state, returning None if unavailable.
 
@@ -696,25 +686,33 @@ class StateReader:
         """
 
         # Teslemetry
-        data.grid_power_kw = self._read_float(
+        grid_raw = self._read_float_optional(
             self._get_entity_id(CONF_TESLEMETRY_GRID_POWER)
         )
-        data.battery_power_kw = self._read_float(
+        data.grid_power_available = grid_raw is not None
+        data.grid_power_kw = grid_raw if grid_raw is not None else 0.0
+        battery_raw = self._read_float_optional(
             self._get_entity_id(CONF_TESLEMETRY_BATTERY_POWER)
         )
-        data.solar_power_kw = self._read_float(
+        data.battery_power_available = battery_raw is not None
+        data.battery_power_kw = battery_raw if battery_raw is not None else 0.0
+        solar_raw = self._read_float_optional(
             self._get_entity_id(CONF_TESLEMETRY_SOLAR_POWER)
         )
-        data.load_power_kw = self._read_float(
+        data.solar_power_available = solar_raw is not None
+        data.solar_power_kw = solar_raw if solar_raw is not None else 0.0
+        load_raw = self._read_float_optional(
             self._get_entity_id(CONF_TESLEMETRY_LOAD_POWER)
         )
+        data.load_power_available = load_raw is not None
+        data.load_power_kw = load_raw if load_raw is not None else 0.0
         soc_raw = self._read_float_optional(self._get_entity_id(CONF_TESLEMETRY_SOC))
         data.soc_available = soc_raw is not None
         data.soc = soc_raw if soc_raw is not None else 0.0
         data.operation_mode = self._read_state(
             self._get_entity_id(CONF_TESLEMETRY_OPERATION_MODE)
         )
-        data.backup_reserve = self._read_float(
+        data.backup_reserve = self._read_float_optional(
             self._get_entity_id(CONF_TESLEMETRY_BACKUP_RESERVE)
         )
         data.allow_export = self._read_state(
@@ -922,12 +920,16 @@ class StateReader:
         data.weather_entity_id = weather_entity
 
         state = self.hass.states.get(weather_entity)
-        if state is None:
-            _LOGGER.warning("Weather entity %s not found", weather_entity)
-            return
-
-        if state.state in ("unknown", "unavailable"):
-            _LOGGER.debug("Weather entity %s is %s", weather_entity, state.state)
+        if state is None or state.state in ("unknown", "unavailable"):
+            # #1310: a kept reading would be learned from as current. 0.0 is the
+            # "no temperature" value that learning skips.
+            data.weather_temperature_current = 0.0
+            # Not "unknown": that bias bucket also holds real conditions.
+            data.weather_condition = "unavailable"
+            if state is None:
+                _LOGGER.warning("Weather entity %s not found", weather_entity)
+            else:
+                _LOGGER.debug("Weather entity %s is %s", weather_entity, state.state)
             return
 
         # Read current temperature

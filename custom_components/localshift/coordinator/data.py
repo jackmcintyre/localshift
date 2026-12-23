@@ -93,10 +93,16 @@ class CoordinatorData:
     battery_power_kw: float = 0.0
     solar_power_kw: float = 0.0
     load_power_kw: float = 0.0
+    # False when the power entity cannot be read; the value above is then a 0.0
+    # placeholder, not a measurement (#1312).
+    grid_power_available: bool = True
+    battery_power_available: bool = True
+    solar_power_available: bool = True
+    load_power_available: bool = True
     soc: float = 0.0
     soc_available: bool = True  # False when the SOC entity is unavailable (#987)
     operation_mode: str = ""
-    backup_reserve: float = 0.0
+    backup_reserve: float | None = 0.0  # None when the entity is unreadable
     # Tesla override corroboration signals (Storm Watch / Grid Event / VPP).
     # Tri-state: True/False when the entity reports on/off, None when the entity
     # is unavailable/unknown/unconfigured. None must NOT be coerced to False —

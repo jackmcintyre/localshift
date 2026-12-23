@@ -1674,6 +1674,11 @@ class StateMachine:
         Returns True when export was abandoned, so the caller skips this tick's
         reserve step and health check.
         """
+        if self._commanded_mode == BatteryMode.PROACTIVE_EXPORT and not (
+            data.battery_power_available and data.grid_power_available
+        ):
+            # #1312: no reading neither confirms an inversion nor ends one.
+            return False
         inverted = (
             self._commanded_mode == BatteryMode.PROACTIVE_EXPORT
             and data.battery_power_kw <= -EXPORT_INVERSION_POWER_KW

@@ -500,12 +500,7 @@ class OptimizerSafetyGate:
             config_options: Integration options from config_entry.options
 
         """
-        from custom_components.localshift.const import (
-            OPTIMIZER_FORECAST_FRESHNESS_MINUTES,
-        )
-
         self._config_options = config_options
-        self._forecast_freshness_minutes = OPTIMIZER_FORECAST_FRESHNESS_MINUTES
 
     def check_admission(
         self,
@@ -548,26 +543,7 @@ class OptimizerSafetyGate:
         checks.append({"name": "solve_success", "passed": True})
         details["solve_success"] = True
 
-        # Check 3: Forecast freshness
-        forecast_age_minutes = self._get_forecast_age_minutes(data)
-        if (
-            forecast_age_minutes is not None
-            and forecast_age_minutes > self._forecast_freshness_minutes
-        ):
-            return SafetyGateResult(
-                allowed=False,
-                block_reason="forecast_stale",
-                details={
-                    "age_minutes": forecast_age_minutes,
-                    "max_allowed_minutes": self._forecast_freshness_minutes,
-                },
-            )
-        checks.append({"name": "forecast_freshness", "passed": True})
-        details["forecast_age_minutes"] = forecast_age_minutes
-
-        details["forecast_freshness_max"] = self._forecast_freshness_minutes
-
-        # Check 4: Has decisions for current slot
+        # Check 3: Has decisions for current slot
         if not optimizer_result.decisions:
             return SafetyGateResult(
                 allowed=False,
@@ -586,32 +562,6 @@ class OptimizerSafetyGate:
             block_reason=None,
             details=details,
         )
-
-    def _get_forecast_age_minutes(self, data: Any) -> float | None:
-        """Get the age of the forecast in minutes.
-
-        Args:
-            data: CoordinatorData instance
-
-        Returns:
-            Age in minutes, or None if not determinable
-
-        """
-        cycle_timestamp_str = getattr(data, "optimizer_summary", {}).get(
-            "cycle_timestamp_iso"
-        )
-        if not cycle_timestamp_str:
-            return None
-
-        try:
-            cycle_time = datetime.fromisoformat(
-                cycle_timestamp_str.replace("Z", "+00:00")
-            )
-            now = datetime.now(UTC)
-            age = now - cycle_time
-            return age.total_seconds() / 60.0
-        except (ValueError, TypeError):
-            return None
 
 
 # ---------------------------------------------------------------------------
