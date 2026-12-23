@@ -149,6 +149,9 @@ class StateMachine:
         self._commanded_mode: BatteryMode = BatteryMode.SELF_CONSUMPTION
         self._mode_desired_since: dict[BatteryMode, datetime] = {}
         self._startup_grace_until: datetime | None = None
+        # Issue #1306: the instant this evaluation judged the grace, before its
+        # token. The grace-end handler uses the same one.
+        self._grace_checked_at: datetime | None = None
         # Issue #1228: when automation readiness was first seen lost, and
         # whether the SELF_CONSUMPTION fallback has been issued for that outage.
         self._readiness_lost_since: datetime | None = None
@@ -872,15 +875,6 @@ class StateMachine:
 
         self._startup_grace_until = None
 
-        # #622 gate replacement: grace-end is the startup-settle re-decision
-        # point (enumerated exception). A token may already have been burned by
-        # an evaluation during grace while the safety gate was still blocking
-        # (e.g. optimizer slots absent pre-Solcast), committing the SC fallback;
-        # without invalidation the first real decision would stay frozen until
-        # the next price change (~5 min). Invalidate so the first post-grace
-        # evaluation re-decides from the now-populated inputs.
-        self.invalidate_decision_fingerprint("startup grace ended")
-
         # Issue #349: Check if automation is ready before inferring mode
         # At startup, entities may not be populated, leading to incorrect mode inference
         if not data.automation_ready:
@@ -901,9 +895,18 @@ class StateMachine:
             self._readiness_lost_since = now
             self._readiness_warned = True
             self._readiness_hardware_unverified = True
+            # Nothing was decided on usable inputs, and an outage that clears
+            # inside the confirm window invalidates nothing itself: leave the
+            # next evaluation its own decision.
+            self.invalidate_decision_fingerprint("startup grace ended, not ready")
             return True
 
         self._commanded_mode = self.infer_current_hardware_mode(data)
+        # Issue #1306: the price-boundary gap (#1159) defers a charge START. A
+        # charge already running is not one, so keep it: active_mode still holds
+        # the decision made inside the grace.
+        if self._start_gate_refunded and self._commanded_mode in _CHARGE_MODES:
+            data.active_mode = self._commanded_mode
         # Skip debounce on first transition after startup to quickly
         # correct any mismatch between hardware state and desired mode
         self._skip_next_debounce = True
@@ -1349,6 +1352,17 @@ class StateMachine:
             # time, from fresh post-read_state data, BEFORE compute_derived_values
             # runs the optimizer facade. The facade reads data.mode_decision_allowed
             # to decide whether it may re-select active_mode this tick.
+            #
+            # Grace end is a re-decision point (enumerated exception): a token
+            # may already have been burned inside the grace, e.g. on the safety
+            # gate's SC fallback. Invalidated here, ahead of the token, so the
+            # evaluation that ends the grace re-decides before it commands
+            # (Issue #1306).
+            self._grace_checked_at = None
+            if self._startup_grace_until is not None:
+                checked_at = self._grace_checked_at = dt_util.now()
+                if checked_at >= self._startup_grace_until:
+                    self.invalidate_decision_fingerprint("startup grace ended")
             self._apply_decision_token(data)
 
             self._evaluation_task = asyncio.current_task()
@@ -1361,6 +1375,11 @@ class StateMachine:
                 self._refund_deferred_charge_start(data)
                 self._refund_unspent_plan_charge(data)
                 self._note_export_start_deferral(data)
+                # Issue #1305: the facade has run, so close the window before the
+                # transition awaits. They hold the lock for many seconds, and an
+                # out-of-lock recompute in that time must find it shut.
+                data.mode_decision_allowed = False
+                data.mode_backstop_allowed = False
                 await self._evaluate_core(data, computation_engine)
             finally:
                 # #622 gate replacement (transience guarantee): the decision
@@ -1596,7 +1615,7 @@ class StateMachine:
         """Core evaluation logic extracted from evaluate_state_machine."""
         now = dt_util.now()
 
-        if self._handle_startup_grace_period(data, now):
+        if self._handle_startup_grace_period(data, self._grace_checked_at or now):
             return
 
         # Issue #934: the timeout must run BEFORE the automation-disabled
@@ -2659,6 +2678,17 @@ class StateMachine:
         self._last_reserve_step = dt_util.now()
         return True
 
+    def _grid_charging_expected_reserve(self, data: CoordinatorData) -> int:
+        """The reserve GRID_CHARGING wrote, clamped for Tesla firmware.
+
+        Nothing tracked means the mode was inferred after a restart rather than
+        written: expect what the recipe would write (Issue #1307).
+        """
+        if self._grid_charging_reserve is not None:
+            return self._grid_charging_reserve
+        config = self._get_mode_config(BatteryMode.GRID_CHARGING, data)
+        return int(config.backup_reserve) if config else -1
+
     async def _perform_health_check(self, data: CoordinatorData) -> None:
         """Verify hardware state matches commanded mode.
 
@@ -2705,11 +2735,8 @@ class StateMachine:
             expected_reserve = int(self._spike_discharge_reserve)
 
         # For GRID_CHARGING, use the tracked clamped reserve
-        if (
-            self._commanded_mode == BatteryMode.GRID_CHARGING
-            and self._grid_charging_reserve is not None
-        ):
-            expected_reserve = self._grid_charging_reserve
+        if self._commanded_mode == BatteryMode.GRID_CHARGING:
+            expected_reserve = self._grid_charging_expected_reserve(data)
 
         # Use quick verification from battery controller
         is_valid = await self._battery_controller.verify_current_state(
@@ -3073,6 +3100,11 @@ class StateMachine:
         grid-charging or boost pick is left alone. After a restart nothing was
         picked in memory, so the persisted pick on the battery-mode select
         stands in (self consumption when none was ever saved).
+
+        Under automation the commanded mode says nothing until it has been
+        established after a restart (Issue #1318): not inside the startup grace,
+        nor before the first evaluation after it, nor, if inputs were still
+        missing then, until the readiness confirm window ends.
         """
         mode = self._commanded_mode
         # Automation saved off means the pick rules even while the commanded
@@ -3090,6 +3122,10 @@ class StateMachine:
                     )
                 except ValueError:
                     return None
+        elif self._startup_grace_until is not None or (
+            self._readiness_hardware_unverified and not self._readiness_fallback_done
+        ):
+            return None
         return mode if mode in _GRID_CHARGING_DEFENDED_MODES else None
 
     async def _reactive_correct_grid_charging(self, hass: Any, entity_id: str) -> None:

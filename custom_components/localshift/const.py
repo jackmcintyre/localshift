@@ -506,6 +506,9 @@ SWITCH_PLANNER_KNOWS_CURRENT_MODE = "planner_knows_current_mode"
 # Consolidated notification switch (Issue #214)
 SWITCH_NOTIFICATIONS_ENABLED = "notifications_enabled"
 
+# Options key prefix under which each switch's state is persisted.
+SWITCH_STATE_PREFIX = "switch_state_"
+
 SWITCH_DEFAULTS = {
     SWITCH_AUTOMATION_ENABLED: True,
     # Issue #1120: spike export ships OFF; existing installs are turned off once
