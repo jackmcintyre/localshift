@@ -1,13 +1,20 @@
 """A setup that fails after async_start leaves nothing running (#1314)."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import custom_components.localshift as ls
 from custom_components.localshift.const import PLATFORMS
+
+
+class _EntityPlatform:
+    """Compared by identity, as HA's is."""
+
+    def __init__(self, domain, config_entry):
+        self.domain = domain
+        self.config_entry = config_entry
 
 
 class _Platforms:
@@ -18,14 +25,20 @@ class _Platforms:
         self.fail = None
         self.loaded_before_failing = 0
         self.errors = []
+        # HA never drops an unloaded platform from its list.
+        self.listed = []
+
+    def register(self, entry, platforms):
+        self.registered.update(platforms)
+        self.listed += [_EntityPlatform(p, entry) for p in platforms]
 
     async def forward(self, entry, platforms):
         if self.fail is not None:
-            self.registered.update(list(platforms)[: self.loaded_before_failing])
+            self.register(entry, list(platforms)[: self.loaded_before_failing])
             raise self.fail
         for platform in self.registered & set(platforms):
             self.errors.append(f"{platform} has already been setup")
-        self.registered.update(platforms)
+        self.register(entry, platforms)
 
     async def unload(self, entry, platform):
         if platform not in self.registered:
@@ -46,12 +59,6 @@ def setup():
     entry = MagicMock()
     hass.async_create_task = lambda coro, *args: asyncio.ensure_future(coro)
 
-    def registered_platforms(*args):
-        return [
-            SimpleNamespace(domain=domain, config_entry=entry)
-            for domain in sorted(platforms.registered)
-        ]
-
     def build(*args):
         coordinator = MagicMock()
         coordinator.async_start = AsyncMock()
@@ -60,7 +67,11 @@ def setup():
 
     with (
         patch.object(ls, "LocalShiftCoordinator", side_effect=build),
-        patch.object(ls.entity_platform, "async_get_platforms", registered_platforms),
+        patch.object(
+            ls.entity_platform,
+            "async_get_platforms",
+            lambda *args: list(platforms.listed),
+        ),
         patch.object(ls, "async_register_services") as register,
         patch.object(ls, "async_unregister_services") as unregister,
     ):
@@ -172,5 +183,39 @@ async def test_a_hung_cleanup_does_not_hold_a_cancelled_setup(setup):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 2)
+    for other in asyncio.all_tasks() - {asyncio.current_task()}:
+        other.cancel()
+
+
+@pytest.mark.parametrize("loaded", [0, 2], ids=["bad import", "part way"])
+async def test_a_failure_after_a_reload_unloads_only_what_it_loaded(setup, loaded):
+    await ls.async_setup_entry(setup.hass, setup.entry)
+    for platform in PLATFORMS:
+        await setup.platforms.unload(setup.entry, platform)
+
+    setup.platforms.fail = ImportError("bad sensor")
+    setup.platforms.loaded_before_failing = loaded
+    for _ in range(2):
+        with pytest.raises(ImportError):
+            await ls.async_setup_entry(setup.hass, setup.entry)
+
+    assert setup.platforms.registered == set()
+    assert setup.platforms.errors == []
+
+
+@pytest.mark.parametrize("how", ["hung", "cancelled"])
+async def test_the_original_error_survives_a_cleanup_that_does_not_finish(setup, how):
+    setup.platforms.fail = ImportError("the real one")
+    setup.platforms.loaded_before_failing = 1
+
+    async def stuck_unload(entry, platform):
+        if how == "cancelled":
+            raise asyncio.CancelledError
+        await asyncio.Event().wait()
+
+    setup.hass.config_entries.async_forward_entry_unload = stuck_unload
+    with patch.object(ls, "CLEANUP_GRACE_SECONDS", 0.01):
+        with pytest.raises(ImportError, match="the real one"):
+            await asyncio.wait_for(ls.async_setup_entry(setup.hass, setup.entry), 2)
     for other in asyncio.all_tasks() - {asyncio.current_task()}:
         other.cancel()

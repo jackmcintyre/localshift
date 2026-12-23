@@ -2364,6 +2364,59 @@ async def test_a_bad_first_read_is_labelled_as_the_fallback(history_fetcher):
     assert history_fetcher._historical_load_source == "live_load_fallback"
 
 
+@pytest.mark.parametrize(
+    "read", ["async_get_historical_hourly_averages", "async_refresh_historical_load"]
+)
+async def test_a_lost_read_is_given_up_and_the_next_one_reads(history_fetcher, read):
+    from homeassistant.components import recorder
+
+    from custom_components.localshift.forecast import history
+
+    lost = []
+
+    async def job(*args):
+        if not lost:
+            lost.append(True)
+            await asyncio.Event().wait()
+        return _result(2.0)
+
+    instance = MagicMock(async_add_executor_job=job)
+    with (
+        patch.object(recorder, "get_instance", return_value=instance),
+        patch.object(history, "HISTORY_READ_TIMEOUT", 0.01),
+    ):
+        await asyncio.wait_for(getattr(history_fetcher, read)("sensor.load"), 2)
+        assert history_fetcher._historical_load_source == "live_load_fallback"
+        await history_fetcher.async_get_historical_hourly_averages("sensor.load")
+
+    assert history_fetcher.get_cached_hourly_averages()[0] == 2.0
+
+
+async def test_a_lost_reread_keeps_the_old_profile_and_its_label(history_fetcher):
+    from custom_components.localshift.forecast import history
+
+    with _recorder([_result(1.0)]):
+        await history_fetcher.async_get_historical_hourly_averages("sensor.load")
+
+    async def job(*args):
+        await asyncio.Event().wait()
+
+    from homeassistant.components import recorder
+
+    instance = MagicMock(async_add_executor_job=job)
+    history_fetcher._historical_load_cache_date = "2000-01-01"
+    with (
+        patch.object(recorder, "get_instance", return_value=instance),
+        patch.object(history, "HISTORY_READ_TIMEOUT", 0.01),
+    ):
+        await asyncio.wait_for(
+            history_fetcher.async_get_historical_hourly_averages("sensor.load"), 2
+        )
+
+    assert history_fetcher.get_cached_hourly_averages()[0] == 1.0
+    assert history_fetcher._historical_load_source == "statistics"
+
+
 async def test_two_refreshes_and_a_tick_never_read_at_once(history_fetcher):
     running = [0]
     with _recorder([_result(1.0), _result(2.0), _result(3.0)], running):

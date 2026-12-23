@@ -23,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 type LocalShiftConfigEntry = ConfigEntry[LocalShiftCoordinator]
 
-# How long a cancelled setup waits for its own cleanup to finish.
+# How long a failed setup waits for its own cleanup, and again after a cancel.
 CLEANUP_GRACE_SECONDS = 10.0
 
 
@@ -60,6 +60,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -
     # drop the coordinator's own shutdown listener and timers, or they keep
     # commanding the battery and race the next setup's coordinator (Issues
     # #1148, #1314).
+    # Home Assistant keeps unloaded platforms in this list, so note the old ones.
+    old_platforms = list(entity_platform.async_get_platforms(hass, DOMAIN))
     try:
         await coordinator.async_start()
 
@@ -69,15 +71,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -
         async_register_services(hass)
     except BaseException:
         coordinator.stop_listening()
-        # Shielded, so that a second cancel (a shutdown on top of a setup
-        # timeout) does not cut the cleanup short. It is still waited for, so no
-        # reload starts beside it, but never for long.
+        # Its own task, so that a second cancel (a shutdown on top of a setup
+        # timeout) does not cut the cleanup short. It is waited for, so that a
+        # reload does not normally start beside it, but only up to the limit.
         cleanup = hass.async_create_task(
-            _async_discard_partial_setup(hass, entry),
+            _async_discard_partial_setup(hass, entry, old_platforms),
             "localshift_discard_partial_setup",
         )
         try:
-            await asyncio.shield(cleanup)
+            await asyncio.wait({cleanup}, timeout=CLEANUP_GRACE_SECONDS)
         except asyncio.CancelledError:
             await asyncio.wait({cleanup}, timeout=CLEANUP_GRACE_SECONDS)
             raise
@@ -91,19 +93,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -
 
 
 async def _async_discard_partial_setup(
-    hass: HomeAssistant, entry: LocalShiftConfigEntry
+    hass: HomeAssistant,
+    entry: LocalShiftConfigEntry,
+    old_platforms: list[entity_platform.EntityPlatform],
 ) -> None:
     """Remove what a failed setup left behind, so the next one can succeed.
 
     A platform still registered would refuse to be set up again. Only the
-    platforms this entry did register are unloaded: Home Assistant logs a
+    platforms this setup registered are unloaded: Home Assistant logs a
     traceback for unloading any other. Errors are swallowed, as the caller
     re-raises the failure that matters.
     """
     registered = [
         platform.domain
         for platform in entity_platform.async_get_platforms(hass, DOMAIN)
-        if platform.config_entry is entry
+        if platform.config_entry is entry and platform not in old_platforms
     ]
     for platform in registered:
         with contextlib.suppress(Exception):

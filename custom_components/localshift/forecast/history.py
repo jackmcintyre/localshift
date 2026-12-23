@@ -105,6 +105,10 @@ from .load import AwayProfiles
 
 _LOGGER = logging.getLogger(__name__)
 
+# A statistics read takes seconds. One that has not returned by now is given up,
+# so it cannot hold the history lock, and every later read, until a reload.
+HISTORY_READ_TIMEOUT = 60.0
+
 
 class HistoryFetcher:
     """Fetches and caches historical load data from HA statistics.
@@ -226,9 +230,18 @@ class HistoryFetcher:
         _LOGGER.info("Fetching historical load data for entity: %s", entity_id)
 
         recorder_instance = recorder.get_instance(self.hass)
-        result = await recorder_instance.async_add_executor_job(
-            self._fetch_historical_data_sync, entity_id, now, away
-        )
+        try:
+            async with asyncio.timeout(HISTORY_READ_TIMEOUT):
+                result = await recorder_instance.async_add_executor_job(
+                    self._fetch_historical_data_sync, entity_id, now, away
+                )
+        except TimeoutError:
+            _LOGGER.warning(
+                "Load history read did not return in %.0f s; will try again",
+                HISTORY_READ_TIMEOUT,
+            )
+            # Keep any earlier profile: nothing was learned about it.
+            result, keep_old = {}, True
 
         hourly_avg_kw = result.get("combined_avg", {})
         sample_counts = result.get("combined_counts", {})

@@ -82,9 +82,8 @@ LEARNING_SAVE_INTERVAL = timedelta(minutes=5)
 # every store its latest data, in no time, and the limit is never reached.
 FINAL_SAVE_STORE_TIMEOUT = 10.0
 
-# How long a button press waits for the load history (#1319). A normal read of
-# the statistics takes seconds; a minute allows for a slow or busy recorder
-# without leaving the press, and the plan it asked for, hanging on a stuck one.
+# How long a button press waits for the load history (#1319), including any wait
+# behind reads already queued, so the plan it asked for is not left hanging.
 HISTORY_REREAD_TIMEOUT = 60.0
 
 # Solcast startup retry configuration
@@ -1185,7 +1184,7 @@ class LocalShiftCoordinator:
 
     @property
     def has_load_history(self) -> bool:
-        """Whether a load profile has ever been read."""
+        """Whether a load profile is cached now."""
         return bool(
             self._computation_engine and self._computation_engine._historical_load_cache
         )
