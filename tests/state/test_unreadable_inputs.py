@@ -16,6 +16,7 @@ from custom_components.localshift.computation_engine import ComputationEngine
 from custom_components.localshift.const import (
     CONF_WEATHER_ENTITY,
     DEFAULT_ENTITY_IDS,
+    BatteryMode,
 )
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.coordinator.tick_scheduler import TickScheduler
@@ -33,6 +34,7 @@ from custom_components.localshift.services.notification_service import (
 )
 from custom_components.localshift.state.reader import StateReader
 from custom_components.localshift.utils.costs import CostTracker
+from tests.state.test_readiness_fallback import _Rig
 
 AEDT = timezone(timedelta(hours=11))
 NOW = datetime(2026, 12, 12, 12, 10, tzinfo=AEDT)
@@ -303,3 +305,38 @@ def test_the_override_notification_copes_with_no_reserve_reading():
     )
 
     assert "reserve=unknown" in str(service.send_notification.call_args)
+
+
+def _inversion_run(ticks: list[str]) -> list[int]:
+    """One health tick a minute while exporting; return the abandoning ticks.
+
+    "bad" is charging off the grid, "ok" a healthy export, "gap" unreadable.
+    """
+    rig = _Rig()
+    rig.machine._commanded_mode = BatteryMode.PROACTIVE_EXPORT
+    abandoned = []
+    for minute, tick in enumerate(ticks):
+        rig.data.battery_power_available = tick != "gap"
+        rig.data.battery_power_kw = {"bad": -5.0, "ok": 3.0, "gap": 0.0}[tick]
+        rig.data.grid_power_kw = {"bad": 6.0, "ok": -2.0, "gap": 0.0}[tick]
+        now = NOW + timedelta(minutes=minute)
+        with patch("homeassistant.util.dt.now", return_value=now):
+            if asyncio.run(rig.machine._abandon_inverted_export(rig.data)):
+                abandoned.append(minute)
+                break
+    return abandoned
+
+
+@pytest.mark.parametrize(
+    ("ticks", "expected"),
+    [
+        (["bad", "gap", "bad"], [2]),
+        (["gap", "bad", "gap", "bad"], [3]),
+        (["bad", "gap", "gap", "bad"], [3]),
+        (["bad"] + ["gap"] * 30 + ["ok", "bad"], []),
+        (["gap"] * 5, []),
+    ],
+    ids=["one-bad-tick", "every-second", "two-in-three", "stale-timer", "all-out"],
+)
+def test_unreadable_power_keeps_the_export_inversion_timer(ticks, expected):
+    assert _inversion_run(ticks) == expected
