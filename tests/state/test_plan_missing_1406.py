@@ -264,6 +264,81 @@ def test_a_restart_with_no_plan_stops_the_charge_once():
     assert rig.controller.set_force_charge.await_count == charges
 
 
+class _Held(_Planner):
+    """The price-boundary gap hands back the token every time (#1159)."""
+
+    def compute_derived_values(self, data):
+        super().compute_derived_values(data)
+        data.mode_decision_unspent = True
+
+
+def _restart(start, **kwargs):
+    """A restart mid grid charge: hardware in backup, nothing decided yet."""
+    rig = _Rig(switches={"demand_window_block": True, **kwargs})
+    hour, minute = map(int, start.split(":"))
+    rig.now = T0.replace(hour=hour, minute=minute)
+    rig.engine = _Planner(rig, BatteryMode.GRID_CHARGING)
+    rig.data.operation_mode = "backup"
+    rig.data.backup_reserve = 80
+    rig.data.force_charge_active = True
+    rig.machine._startup_grace_until = rig.now + timedelta(seconds=30)
+    return rig
+
+
+@pytest.mark.parametrize(
+    ("start", "late"), [("14:30", "forecast"), ("14:50", "soc")], ids=str
+)
+def test_a_late_input_then_a_raising_compute_is_bounded(start, late):
+    rig = _restart(start)
+    status = dict(rig.data.automation_ready_status)
+    rig.data.automation_ready = False
+    rig.data.automation_ready_status = {**status, "soc": True, late: False}
+    rig.tick(MINUTE)
+    rig.data.automation_ready = True
+    rig.data.automation_ready_status = status
+
+    assert _minutes_charging_in_window(rig, 90, "raise") <= 1
+    assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+
+def test_a_held_first_evaluation_then_a_raising_compute_is_bounded():
+    rig = _restart("14:57")
+    rig.engine = _Held(rig, BatteryMode.GRID_CHARGING)
+    _run(rig, 1)
+    assert rig.machine._commanded_mode == BatteryMode.GRID_CHARGING
+
+    assert _minutes_charging_in_window(rig, 60, "raise") <= 1
+
+
+@pytest.mark.parametrize("state", FAILURES)
+@pytest.mark.parametrize("bad_minute", [0, 1, 2])
+def test_one_planless_evaluation_at_window_start_does_not_pin_the_charge(
+    bad_minute, state
+):
+    rig = _rig(BatteryMode.GRID_CHARGING, "14:58")
+    _run(rig, 1 + bad_minute)
+    _run(rig, 1, state)
+    rig.engine.plan_mode = BatteryMode.SELF_CONSUMPTION
+
+    assert _minutes_charging_in_window(rig, 30, "ok") <= 1
+    assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+
+def test_the_price_gap_hold_does_not_skip_the_readiness_fallback():
+    rig = _restart("09:00")
+    rig.engine = _Held(rig, BatteryMode.GRID_CHARGING)
+    _run(rig, 2)
+    rig.data.automation_ready = False
+    rig.data.automation_ready_status = {
+        **rig.data.automation_ready_status,
+        "soc": False,
+    }
+
+    _run(rig, 4)
+
+    rig.controller.set_self_consumption.assert_awaited_once()
+
+
 def test_status_says_there_is_no_plan():
     rig = _rig(BatteryMode.GRID_CHARGING, "15:30")
     _run(rig, 1, "none")

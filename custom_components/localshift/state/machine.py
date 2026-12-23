@@ -3348,21 +3348,18 @@ class StateMachine:
         in dry run, or while a write is in flight (#1160).
         """
         now = dt_util.now()
-        if self._in_mode_transition or self._get_switch_state("dry_run"):
+        if self._get_switch_state("dry_run"):
+            return
+        if self._in_mode_transition:
+            self._recheck_while_unestablished(hass, entity_id)
             return
         if self.is_tesla_override_active():
             _LOGGER.debug("[GRID CHARGING LISTENER] Skipping — Tesla override active")
+            self._recheck_while_unestablished(hass, entity_id)
             return
         defended_mode = self._grid_charging_defended_mode()
         if defended_mode is None:
-            if (
-                self._get_switch_state("automation_enabled")
-                and self._mode_unestablished()
-            ):
-                # Issue #1318: the "on" is reported once, so look again.
-                self._schedule_grid_charging_recheck(
-                    hass, entity_id, GRID_CHARGING_LISTENER_MIN_INTERVAL_SECONDS
-                )
+            self._recheck_while_unestablished(hass, entity_id)
             return
         last = self._last_listener_correction
         guard = timedelta(seconds=self._listener_guard_seconds)
@@ -3391,6 +3388,16 @@ class StateMachine:
                 exc_info=True,
             )
         self._last_listener_correction = now
+
+    def _recheck_while_unestablished(self, hass: Any, entity_id: str) -> None:
+        """Look again at an "on" left alone before the mode is established.
+
+        Issue #1318: it is reported once, so without this it is never revisited.
+        """
+        if self._get_switch_state("automation_enabled") and self._mode_unestablished():
+            self._schedule_grid_charging_recheck(
+                hass, entity_id, GRID_CHARGING_LISTENER_MIN_INTERVAL_SECONDS
+            )
 
     def _advance_listener_guard(self, now: datetime) -> None:
         """Back the listener's guard off while grid charging keeps reverting.

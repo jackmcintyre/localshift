@@ -669,7 +669,7 @@ def test_ignored_switch_on_is_looked_at_again(automation):
     with (
         patch(
             "custom_components.localshift.state.machine.async_call_later",
-            side_effect=lambda _hass, _delay, callback: later.append(callback),
+            side_effect=lambda _hass, delay, callback: later.append((delay, callback)),
         ),
         patch(NOW_PATH, return_value=T0 + timedelta(seconds=2)),
     ):
@@ -680,12 +680,30 @@ def test_ignored_switch_on_is_looked_at_again(automation):
     hass.services.async_call.assert_not_awaited()
     # A saved manual grid charge is left alone for good: nothing to revisit.
     assert len(later) == int(automation)
+    assert [delay for delay, _ in later] == [60] * int(automation)
     if not automation:
         return
     with patch(NOW_PATH, return_value=T0 + timedelta(seconds=_DEADLINE)):
-        later[0](None)
+        later[0][1](None)
         asyncio.run(queued[0])
     hass.services.async_call.assert_awaited_once()
+
+
+@pytest.mark.parametrize("busy", ["transition", "tesla override"])
+def test_recheck_chain_survives_a_transition_or_tesla_override(busy):
+    machine, _ = _machine()
+    _start_grace(machine)
+    if busy == "transition":
+        machine._in_mode_transition = True
+    else:
+        machine.is_tesla_override_active = MagicMock(return_value=True)
+
+    with patch(
+        "custom_components.localshift.state.machine.async_call_later"
+    ) as call_later:
+        assert _listener_turn_offs(machine, 10) == 0
+
+    call_later.assert_called_once()
 
 
 def test_listener_does_not_wait_inside_the_demand_window():
