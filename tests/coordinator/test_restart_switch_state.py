@@ -68,6 +68,11 @@ class TestRestartBeforeTheSwitchPlatform:
         self, coordinator, mock_hass_with_services
     ) -> None:
         hass = mock_hass_with_services
+        # An empty demand window, so the wall clock cannot fall inside it.
+        coordinator.entry.options.update({
+            "demand_window_start": "00:00:00",
+            "demand_window_end": "00:00:00",
+        })
         listener = await _start(coordinator, hass)
 
         assert coordinator._state_machine.startup_grace_until is not None

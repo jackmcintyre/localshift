@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from homeassistant.core import Event, callback
@@ -19,10 +19,14 @@ from ..const import (
     CHARGE_START_GATE_PRE_BOUNDARY_S,
     CONF_AWAY_RESERVE,
     CONF_BATTERY_TARGET,
+    CONF_DEMAND_WINDOW_END,
+    CONF_DEMAND_WINDOW_START,
     CONF_MANUAL_OVERRIDE_TIMEOUT,
     CONF_MINIMUM_TARGET_SOC,
     DEFAULT_AWAY_RESERVE,
     DEFAULT_BATTERY_TARGET,
+    DEFAULT_DEMAND_WINDOW_END,
+    DEFAULT_DEMAND_WINDOW_START,
     DEFAULT_MANUAL_OVERRIDE_TIMEOUT,
     DEFAULT_MINIMUM_TARGET_SOC,
     EXPORT_INVERSION_CONFIRM_SECONDS,
@@ -152,6 +156,13 @@ class StateMachine:
         # Issue #1306: the instant this evaluation judged the grace, before its
         # token. The grace-end handler uses the same one.
         self._grace_checked_at: datetime | None = None
+        # Issue #1306: set at grace end and when inputs first arrive after it,
+        # until an evaluation with a real plan has decided.
+        self._restart_undecided = False
+        # Issue #1318: the latest the grid-charging listener waits for the mode
+        # to be established, and the last plan's demand-window flag.
+        self._listener_quiet_until: datetime | None = None
+        self._flagged_demand_window = False
         # Issue #1228: when automation readiness was first seen lost, and
         # whether the SELF_CONSUMPTION fallback has been issued for that outage.
         self._readiness_lost_since: datetime | None = None
@@ -906,11 +917,6 @@ class StateMachine:
             return True
 
         self._commanded_mode = self.infer_current_hardware_mode(data)
-        # Issue #1306: the price-boundary gap (#1159) defers a charge START. A
-        # charge already running is not one, so keep it: active_mode still holds
-        # the decision made inside the grace.
-        if self._start_gate_refunded and self._commanded_mode in _CHARGE_MODES:
-            data.active_mode = self._commanded_mode
         # Skip debounce on first transition after startup to quickly
         # correct any mismatch between hardware state and desired mode
         self._skip_next_debounce = True
@@ -1118,11 +1124,9 @@ class StateMachine:
             )
             if self._readiness_hardware_unverified:
                 # Not ready at grace end, so nothing has been decided on usable
-                # inputs yet: this evaluation decides (#1306). A charge kept
-                # running since then is not a new start for the #1159 gap.
+                # inputs yet: this evaluation decides (#1306).
+                self._restart_undecided = True
                 self.invalidate_decision_fingerprint("ready after startup grace")
-                if self._commanded_mode in _CHARGE_MODES:
-                    data.active_mode = self._commanded_mode
         self._reset_readiness_outage()
 
     def _reset_readiness_outage(self) -> None:
@@ -1275,8 +1279,10 @@ class StateMachine:
         """Get debounce duration for a desired transition."""
         if self._skip_next_debounce:
             self._skip_next_debounce = False
-            _LOGGER.info("Skipping debounce (first transition after startup)")
-            return timedelta(0)
+            # An export START keeps its debounce, straight after a restart too.
+            if desired != BatteryMode.PROACTIVE_EXPORT:
+                _LOGGER.info("Skipping debounce (first transition after startup)")
+                return timedelta(0)
 
         if desired == BatteryMode.PROACTIVE_EXPORT and self._spike_export_confirmed(
             data
@@ -1373,6 +1379,7 @@ class StateMachine:
             if self._startup_grace_until is not None:
                 checked_at = self._grace_checked_at = dt_util.now()
                 if checked_at >= self._startup_grace_until:
+                    self._restart_undecided = True
                     self.invalidate_decision_fingerprint("startup grace ended")
             self._apply_decision_token(data)
 
@@ -1386,6 +1393,7 @@ class StateMachine:
                 self._refund_deferred_charge_start(data)
                 self._refund_unspent_plan_charge(data)
                 self._note_export_start_deferral(data)
+                self._settle_restart_decision(data)
                 # Issue #1305: the facade has run, so close the window before the
                 # transition awaits. They hold the lock for many seconds, and an
                 # out-of-lock recompute in that time must find it shut.
@@ -1558,6 +1566,21 @@ class StateMachine:
                 data.active_mode.value,
             )
 
+    def _settle_restart_decision(self, data: CoordinatorData) -> None:
+        """Keep the restart's re-decision until a real plan has used it (#1306).
+
+        A token spent on the fallback (no plan, or the safety gate) decided
+        nothing, so the next evaluation gets another.
+        """
+        self._flagged_demand_window = data.demand_window_active is True
+        # False when frozen, or when the price-boundary gap handed the token back.
+        if not (self._restart_undecided and data.mode_decision_allowed):
+            return
+        if data.debug_mode_source == "fallback":
+            self.invalidate_decision_fingerprint("no plan yet after a restart")
+        else:
+            self._restart_undecided = False
+
     def _log_plan_charge(self, key: str, msg: str, *args: Any) -> None:
         """Log at INFO on the first occurrence per price context, then DEBUG."""
         level = logging.DEBUG if key in self._plan_charge_logged else logging.INFO
@@ -1656,6 +1679,17 @@ class StateMachine:
         # (debounce progression, failed/blocked-command retry, health checks).
         # On an allowed evaluation the facade has just (re-)selected
         # data.active_mode and the transition logic drives toward the new mode.
+        # Issue #1306: after a restart the price-boundary gap (#1159) may hand
+        # back the plan's charge. A charge already running is not a new start:
+        # leave it for this evaluation. Nothing is stored, so it still ends if
+        # the plan then goes away.
+        if (
+            self._restart_undecided
+            and self._start_gate_refunded
+            and self._commanded_mode in _CHARGE_MODES
+        ):
+            return
+
         desired = data.active_mode
 
         # Issue #1097: never drive the hardware into export, or leave it there,
@@ -2881,7 +2915,14 @@ class StateMachine:
 
     def set_startup_grace(self, grace_seconds: int = 30) -> None:
         """Set startup grace period to wait for entities to populate."""
-        self._startup_grace_until = dt_util.now() + timedelta(seconds=grace_seconds)
+        until = dt_util.now() + timedelta(seconds=grace_seconds)
+        self._startup_grace_until = until
+        # Issue #1318: a deadline of its own, so the listener comes back even if
+        # no evaluation gets far enough to clear the grace. Room for the first
+        # evaluation after the grace and the readiness confirm window.
+        self._listener_quiet_until = until + timedelta(
+            seconds=2 * READINESS_LOSS_CONFIRM_SECONDS
+        )
 
     def set_commanded_mode(self, mode: BatteryMode) -> None:
         """Set the commanded mode directly (used by manual button presses).
@@ -3112,10 +3153,8 @@ class StateMachine:
         picked in memory, so the persisted pick on the battery-mode select
         stands in (self consumption when none was ever saved).
 
-        Under automation the commanded mode says nothing until it has been
-        established after a restart (Issue #1318): not inside the startup grace,
-        nor before the first evaluation after it, nor, if inputs were still
-        missing then, until the readiness confirm window ends.
+        Under automation the mode may not be established yet after a restart
+        (Issue #1318): see _listener_may_wait.
         """
         mode = self._commanded_mode
         # Automation saved off means the pick rules even while the commanded
@@ -3133,11 +3172,44 @@ class StateMachine:
                     )
                 except ValueError:
                     return None
-        elif self._startup_grace_until is not None or (
-            self._readiness_hardware_unverified and not self._readiness_fallback_done
-        ):
-            return None
+        elif self._mode_unestablished():
+            if self._listener_may_wait():
+                return None
+            if self._readiness_hardware_unverified:
+                # The commanded mode is only what the hardware was found doing.
+                mode = BatteryMode.SELF_CONSUMPTION
         return mode if mode in _GRID_CHARGING_DEFENDED_MODES else None
+
+    def _mode_unestablished(self) -> bool:
+        """Whether no evaluation on usable inputs has set the mode since start."""
+        return (
+            self._startup_grace_until is not None or self._readiness_hardware_unverified
+        )
+
+    def _listener_may_wait(self) -> bool:
+        """Whether a running grid charge may be left for the first decision.
+
+        Only for a bounded time (Issue #1318): not past the deadline, not once
+        the readiness fallback is due, and never inside the demand window.
+        """
+        until = self._listener_quiet_until
+        return (
+            until is not None
+            and dt_util.now() < until
+            and not self._readiness_fallback_done
+            and not self._in_demand_window()
+        )
+
+    def _in_demand_window(self) -> bool:
+        """The configured clock window, or the flag the last plan carried."""
+
+        def _option(key: str, default: str) -> time:
+            value = dt_util.parse_time(str(self._get_option(key, default)))
+            return value or time.fromisoformat(default)
+
+        start = _option(CONF_DEMAND_WINDOW_START, DEFAULT_DEMAND_WINDOW_START)
+        end = _option(CONF_DEMAND_WINDOW_END, DEFAULT_DEMAND_WINDOW_END)
+        return self._flagged_demand_window or start <= dt_util.now().time() < end
 
     async def _reactive_correct_grid_charging(self, hass: Any, entity_id: str) -> None:
         """Turn off grid_charging when it was re-enabled unexpectedly.
@@ -3159,6 +3231,14 @@ class StateMachine:
             return
         defended_mode = self._grid_charging_defended_mode()
         if defended_mode is None:
+            if (
+                self._get_switch_state("automation_enabled")
+                and self._mode_unestablished()
+            ):
+                # Issue #1318: the "on" is reported once, so look again.
+                self._schedule_grid_charging_recheck(
+                    hass, entity_id, GRID_CHARGING_LISTENER_MIN_INTERVAL_SECONDS
+                )
             return
         last = self._last_listener_correction
         guard = timedelta(seconds=self._listener_guard_seconds)

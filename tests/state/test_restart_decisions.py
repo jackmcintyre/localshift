@@ -5,6 +5,9 @@ transition awaits. #1306: the evaluation that ended the startup grace acted on a
 decision made inside it. #1307: an inferred grid charge had no expected reserve.
 #1318: the grid-charging listener defended the constructor's mode.
 
+Keeping a healthy charge over a restart is bounded: it ends when there is no
+plan, at the listener's deadline, and inside the demand window.
+
 These drive the real ``StateMachine.evaluate_state_machine``.
 """
 
@@ -52,14 +55,19 @@ class Engine:
 
 
 class FacadeEngine(Engine):
-    """The real facade commit path, for the charge-start gate (#1159)."""
+    """The real facade commit path: charge-start gate (#1159) and fallbacks."""
 
     def __init__(self, plan_mode: BatteryMode) -> None:
         super().__init__(plan_mode)
         self.facade = OptimizerFacade()
+        # "ok"; "none" (no plan came out); "blocked" (safety gate).
+        self.outcome = "ok"
 
     def compute_derived_values(self, data: CoordinatorData) -> None:
         self.allowed.append(data.mode_decision_allowed)
+        if self.outcome == "none":
+            OptimizerFacade._mark_mode_debug_fallback(data)
+            return
         with (
             patch(f"{_FACADE}.OptimizerSafetyGate") as gate,
             patch(
@@ -76,7 +84,7 @@ class FacadeEngine(Engine):
             patch.object(OptimizerFacade, "_runway_backstop_mode", return_value=None),
         ):
             gate.return_value.check_admission.return_value = SimpleNamespace(
-                allowed=True, block_reason=None
+                allowed=self.outcome != "blocked", block_reason="no_decisions"
             )
             self.facade._assign_active_mode(
                 data, SimpleNamespace(), OptimizerConfig(), {}
@@ -253,9 +261,9 @@ def test_charge_start_gate_at_grace_end_keeps_the_running_charge(second_offset):
     assert machine._commanded_mode == GRID
 
     _evaluate(machine, data, engine, second_offset)
+    _evaluate(machine, data, engine, 345)
     controller.set_self_consumption.assert_not_awaited()
-    # The grant handed back is not lost: the next evaluation decides.
-    assert engine.allowed[-1] is True
+    # The grant handed back is not lost: the plan's charge is committed.
     assert data.active_mode == GRID
 
 
@@ -354,6 +362,168 @@ def test_never_ready_running_charge_ends_in_the_readiness_fallback():
 
     controller.set_self_consumption.assert_awaited_once()
     assert machine._commanded_mode == SELF
+
+
+# ---------------------------------------------------------------------------
+# The bound: a charge is kept only while a plan asks for it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("offset", [240, 285], ids=["clear of the gap", "in the gap"])
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "not ready first"])
+def test_running_charge_ends_when_there_is_no_plan(ready, offset):
+    machine, controller = _machine()
+    data = _charging_data()
+    _start_grace(machine, 200)
+    engine = FacadeEngine(SELF)
+    engine.outcome = "none"
+    _evaluate(machine, data, engine, 205)
+    if not ready:
+        data.automation_ready = False
+        data.automation_ready_status["backup_reserve"] = False
+        _evaluate(machine, data, engine, 232)
+        _become_ready(data)
+
+    _evaluate(machine, data, engine, offset)
+
+    controller.set_self_consumption.assert_awaited_once()
+
+
+def test_deferred_charge_is_not_kept_once_the_plan_goes_away():
+    machine, controller = _machine()
+    data = _charging_data()
+    _start_grace(machine, 200)
+    engine = FacadeEngine(SELF)
+    _evaluate(machine, data, engine, 205)
+    engine.plan_mode = GRID
+    _evaluate(machine, data, engine, 280)  # handed back in the gap
+    controller.set_self_consumption.assert_not_awaited()
+
+    engine.outcome = "none"
+    _evaluate(machine, data, engine, 340)
+
+    controller.set_self_consumption.assert_awaited_once()
+
+
+@pytest.mark.parametrize("offset", [90, 280], ids=["clear of the gap", "in the gap"])
+def test_ready_grace_end_stops_a_charge_the_plan_does_not_want(offset):
+    machine, controller = _machine()
+    data = _charging_data()
+    _start_grace(machine, offset - 60)
+    engine = FacadeEngine(SELF)
+    _evaluate(machine, data, engine, offset - 55)
+
+    _evaluate(machine, data, engine, offset)
+
+    controller.set_self_consumption.assert_awaited_once()
+
+
+def test_only_a_running_charge_is_held_for_a_deferred_start():
+    machine, controller = _machine()
+    data = _data()
+    data.operation_mode = "autonomous"
+    data.force_discharge_active = True
+    _start_grace(machine, 220)
+    engine = FacadeEngine(SELF)
+    _evaluate(machine, data, engine, 225)
+    engine.plan_mode = GRID
+
+    _evaluate(machine, data, engine, 280)
+
+    controller.set_self_consumption.assert_awaited_once()
+
+
+def test_deferred_start_outside_a_restart_does_not_hold_a_failed_stop():
+    machine, controller = _machine()
+    controller.set_self_consumption = AsyncMock(return_value=False)
+    data = _charging_data()
+    engine = FacadeEngine(SELF)
+    _evaluate(machine, data, engine, 100)
+    machine.set_commanded_mode(GRID)
+    controller.set_self_consumption.reset_mock()
+    engine.plan_mode = GRID
+    data.general_price = 0.45
+
+    _evaluate(machine, data, engine, 280)
+
+    controller.set_self_consumption.assert_awaited()
+
+
+def test_not_ready_grace_end_adopts_only_a_charge():
+    machine, _ = _machine()
+    data = _data()
+    data.operation_mode = "autonomous"
+    data.force_discharge_active = True
+    data.automation_ready = False
+    data.automation_ready_status["soc"] = False
+    _start_grace(machine)
+
+    _evaluate(machine, data, Engine(SELF), 31)
+
+    assert machine._commanded_mode == SELF
+
+
+@pytest.mark.parametrize("outcome", ["none", "blocked"])
+def test_fallback_after_the_grace_does_not_use_up_the_redecision(outcome):
+    machine, controller = _machine()
+    data = _data()
+    _start_grace(machine)
+    engine = FacadeEngine(GRID)
+    engine.outcome = outcome
+    _evaluate(machine, data, engine, 60)
+    _evaluate(machine, data, engine, 120)
+
+    engine.outcome = "ok"
+    _evaluate(machine, data, engine, 180)
+    controller.set_force_charge.assert_awaited_once()
+
+    # A real plan has decided: the price has not moved, so frozen again.
+    _evaluate(machine, data, engine, 240)
+    assert engine.allowed == [True, True, True, False]
+
+    # And a later fallback is not treated as part of the restart.
+    engine.outcome = outcome
+    data.general_price = 0.45
+    _evaluate(machine, data, engine, 600)
+    _evaluate(machine, data, engine, 660)
+    assert engine.allowed[-2:] == [True, False]
+
+
+def test_export_start_after_a_restart_keeps_its_debounce():
+    machine, controller = _machine()
+    data = _data()
+    _start_grace(machine)
+    engine = Engine(BatteryMode.PROACTIVE_EXPORT)
+
+    _evaluate(machine, data, engine, 60)
+    controller.set_proactive_export.assert_not_awaited()
+
+    _evaluate(machine, data, engine, 181)
+    controller.set_proactive_export.assert_awaited_once()
+
+
+def test_grace_ends_on_its_deadline():
+    machine, _ = _machine()
+    _start_grace(machine)
+    engine = Engine(SELF)
+
+    _evaluate(machine, _data(), engine, 30)
+
+    assert machine.startup_grace_until is None
+
+
+def test_health_check_expects_the_reserve_written_not_a_later_target():
+    settings = {"battery_target": 80}
+    machine, controller = _machine(options=settings)
+    data = _data()
+    engine = Engine(GRID)
+    _evaluate(machine, data, engine, 100)
+    settings["battery_target"] = 50
+
+    _evaluate(machine, data, engine, 1000)
+
+    kwargs = controller.verify_current_state.await_args.kwargs
+    assert kwargs["expected_backup_reserve"] == 80
 
 
 # ---------------------------------------------------------------------------
@@ -463,3 +633,120 @@ def test_saved_self_consumption_pick_is_still_defended_inside_the_grace():
     _start_grace(machine)
 
     assert _listener_turn_offs(machine, 10) == 1
+
+
+# The quiet period is bounded.
+# ---------------------------------------------------------------------------
+
+_DEADLINE = 30 + 2 * READINESS_LOSS_CONFIRM_SECONDS
+# T0 is 03:00, so this window opens 300 s in.
+_WINDOW = {"demand_window_start": "03:05:00", "demand_window_end": "04:00:00"}
+
+
+class RaisingEngine:
+    def compute_derived_values(self, data: CoordinatorData) -> None:
+        raise RuntimeError("plan computation failed")
+
+
+def test_listener_returns_at_its_deadline_when_every_evaluation_raises():
+    machine, _ = _machine()
+    _start_grace(machine)
+    for offset in (10, 60, 120):
+        with pytest.raises(RuntimeError):
+            _evaluate(machine, _charging_data(), RaisingEngine(), offset)
+
+    assert _listener_turn_offs(machine, _DEADLINE - 1) == 0
+    assert machine.startup_grace_until is not None
+    assert _listener_turn_offs(machine, _DEADLINE) == 1
+
+
+@pytest.mark.parametrize("automation", [True, False])
+def test_ignored_switch_on_is_looked_at_again(automation):
+    machine, _ = _machine(
+        {"automation_enabled": automation},
+        options={"manual_battery_mode": "grid_charging"},
+    )
+    _start_grace(machine)
+    later = []
+    hass = MagicMock()
+    hass.services.async_call = AsyncMock()
+    queued = []
+    hass.async_create_task = queued.append
+
+    with (
+        patch(
+            "custom_components.localshift.state.machine.async_call_later",
+            side_effect=lambda _hass, _delay, callback: later.append(callback),
+        ),
+        patch(NOW_PATH, return_value=T0 + timedelta(seconds=2)),
+    ):
+        asyncio.run(
+            machine._reactive_correct_grid_charging(hass, "switch.grid_charging")
+        )
+
+    hass.services.async_call.assert_not_awaited()
+    # A saved manual grid charge is left alone for good: nothing to revisit.
+    assert len(later) == int(automation)
+    if not automation:
+        return
+    with patch(NOW_PATH, return_value=T0 + timedelta(seconds=_DEADLINE)):
+        later[0](None)
+        asyncio.run(queued[0])
+    hass.services.async_call.assert_awaited_once()
+
+
+def test_listener_does_not_wait_inside_the_demand_window():
+    machine, _ = _machine(options=_WINDOW)
+    _start_grace(machine, 280)
+
+    assert _listener_turn_offs(machine, 290) == 0
+    assert _listener_turn_offs(machine, 300) == 1
+
+
+def test_listener_takes_the_plans_demand_window_flag():
+    machine, _ = _machine()
+    _start_grace(machine)
+    data = _charging_data()
+    data.demand_window_active = True
+
+    _evaluate(machine, data, Engine(SELF), 10)
+
+    assert _listener_turn_offs(machine, 11) == 1
+
+
+def test_running_charge_kept_while_not_ready_is_switched_off_in_the_window():
+    machine, _ = _machine(options=_WINDOW)
+    data = _charging_data()
+    data.automation_ready = False
+    data.automation_ready_status["backup_reserve"] = False
+    _start_grace(machine, 240)
+    _evaluate(machine, data, Engine(SELF), 275)
+    assert machine._commanded_mode == GRID
+
+    assert _listener_turn_offs(machine, 290) == 0
+    assert _listener_turn_offs(machine, 300) == 1
+
+
+def test_saved_manual_grid_charge_is_left_alone_inside_the_demand_window():
+    machine, _ = _machine(
+        {"automation_enabled": False},
+        options={**_WINDOW, "manual_battery_mode": "grid_charging"},
+    )
+    _start_grace(machine, 280)
+
+    assert _listener_turn_offs(machine, 310) == 0
+
+
+def test_listener_does_not_wait_on_a_fallback_whose_write_fails():
+    machine, controller = _machine()
+    controller.set_self_consumption = AsyncMock(return_value=False)
+    data = _charging_data()
+    data.automation_ready = False
+    data.automation_ready_status["soc"] = False
+    _start_grace(machine)
+    engine = Engine(SELF)
+    _evaluate(machine, data, engine, 31)
+    _evaluate(machine, data, engine, 32 + READINESS_LOSS_CONFIRM_SECONDS)
+    assert machine._commanded_mode == GRID
+
+    assert _listener_turn_offs(machine, 33 + READINESS_LOSS_CONFIRM_SECONDS) == 1
