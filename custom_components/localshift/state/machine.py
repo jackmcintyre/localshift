@@ -157,14 +157,17 @@ class StateMachine:
         # Issue #1306: the instant this evaluation judged the grace, before its
         # token. The grace-end handler uses the same one.
         self._grace_checked_at: datetime | None = None
-        # Issue #1306: set at grace end and when inputs first arrive after it,
-        # until an evaluation with a real plan has decided.
+        # Issue #1306: set at grace end, when inputs first arrive after it and
+        # when an outage closes, until an evaluation with a real plan has decided.
         self._restart_undecided = False
         # Issue #1406: how long the optimizer has produced no plan, whether that
         # counts as a missing input, and what has been said about it.
         self._plan_lost_since: datetime | None = None
         self._plan_missing = False
         self._compute_failed = False
+        # The commanded mode was guessed at grace end with computing failing, so
+        # from hardware flags nothing had worked out.
+        self._mode_inferred_blind = False
         self._compute_failure_logged = False
         self._plan_fallback_alerted = False
         # Issue #1318: the latest the grid-charging listener waits for the mode
@@ -893,6 +896,9 @@ class StateMachine:
             return True
 
         self._startup_grace_until = None
+        if self._compute_failed:
+            self._mode_inferred_blind = True
+            self._readiness_hardware_unverified = True
 
         # Issue #349: Check if automation is ready before inferring mode
         # At startup, entities may not be populated, leading to incorrect mode inference
@@ -983,15 +989,22 @@ class StateMachine:
         data.plan_missing_since = self._plan_lost_since if self._plan_missing else None
 
     def _charging_in_demand_window(self, data: CoordinatorData) -> bool:
-        """A grid charge or boost, running or wanted, inside the demand window."""
-        return (
-            self._get_switch_state("demand_window_block")
-            and (
-                self._commanded_mode in _CHARGE_MODES
-                or data.active_mode in _CHARGE_MODES
-            )
-            and self._in_demand_window()
+        """A grid charge or boost, running or wanted, inside the demand window.
+
+        The window is the flag computing just set; only when computing raised is
+        it judged from the clock and the last flag. A blind guess at the mode may
+        be hiding a charge, so it counts as one.
+        """
+        if not self._get_switch_state("demand_window_block"):
+            return False
+        charging = (
+            self._mode_inferred_blind
+            or self._commanded_mode in _CHARGE_MODES
+            or data.active_mode in _CHARGE_MODES
         )
+        if self._compute_failed:
+            return charging and self._in_demand_window()
+        return charging and data.demand_window_active is True
 
     def _warn_readiness_lost(self, missing: list[str], now: datetime) -> None:
         """The outage's one warning."""
@@ -1132,6 +1145,10 @@ class StateMachine:
             max_doublings = (cap // interval).bit_length()
             doublings = min(self._readiness_failures - 1, max_doublings)
             wait = min(interval * 2**doublings, cap)
+            # A charge in the demand window is grid import for every minute of
+            # backoff, earned there or before (#1406): try on every evaluation.
+            if self._charging_in_demand_window(data):
+                wait = timedelta(0)
             if now - last < wait:
                 return
         # Only the control entities can veto this write: the price and SOC
@@ -1179,8 +1196,9 @@ class StateMachine:
             return
         self._plan_fallback_alerted = True
         _LOGGER.warning(
-            "No optimizer plan and SELF_CONSUMPTION could not be written: %s is "
-            "still running inside the demand window. Retrying.",
+            "No optimizer plan and SELF_CONSUMPTION could not be written inside "
+            "the demand window; the battery may still be grid charging (%s). "
+            "Retrying.",
             self._commanded_mode.value,
         )
         await self._notification_service.send_transition_failed_notification(
@@ -1212,6 +1230,8 @@ class StateMachine:
                 "decisions",
                 now - self._readiness_lost_since,
             )
+            # Owed until a real plan has used it: this cycle may produce none.
+            self._restart_undecided = True
             self.invalidate_decision_fingerprint("readiness restored (#1228)")
         else:
             _LOGGER.debug(
@@ -1223,7 +1243,9 @@ class StateMachine:
                 # inputs yet: this evaluation decides (#1306).
                 self._restart_undecided = True
                 self.invalidate_decision_fingerprint("ready after startup grace")
+        unverified = self._readiness_hardware_unverified and self._mode_inferred_blind
         self._reset_readiness_outage()
+        self._readiness_hardware_unverified = unverified
 
     def _reset_readiness_outage(self) -> None:
         self._readiness_lost_since = None
@@ -1245,6 +1267,7 @@ class StateMachine:
             return False
 
         self._commanded_mode = BatteryMode.MANUAL
+        self._mode_inferred_blind = False
         self._mode_desired_since.clear()
         # Issue #966: the pending retry belongs to the automation run that just
         # ended; it must not relabel a post-re-enable transition as a retry.
@@ -1492,6 +1515,9 @@ class StateMachine:
                     self._refund_unspent_plan_charge(data)
                     self._note_export_start_deferral(data)
                     self._settle_restart_decision(data)
+                    self._check_blind_inference(data)
+                elif self._restart_undecided and data.mode_decision_allowed:
+                    self.invalidate_decision_fingerprint("computing raised")
                 self._note_plan(data, self._compute_failed)
                 # Issue #1305: the facade has run, so close the window before the
                 # transition awaits. They hold the lock for many seconds, and an
@@ -1695,10 +1721,24 @@ class StateMachine:
         # False when frozen, or when the price-boundary gap handed the token back.
         if not (self._restart_undecided and data.mode_decision_allowed):
             return
-        if data.debug_mode_source == "fallback":
-            self.invalidate_decision_fingerprint("no plan yet after a restart")
+        if data.debug_mode_source == "fallback" or not data.plan_made:
+            self.invalidate_decision_fingerprint("no plan yet for an owed decision")
         else:
             self._restart_undecided = False
+
+    def _check_blind_inference(self, data: CoordinatorData) -> None:
+        """Guess the mode again, now that computing has read the hardware."""
+        if not self._mode_inferred_blind:
+            return
+        self._mode_inferred_blind = False
+        hardware_mode = self.infer_current_hardware_mode(data)
+        if self._readiness_lost_since is not None or self._gate_missing(data):
+            # Inputs still missing: as at a grace end that was not ready.
+            if hardware_mode in _CHARGE_MODES:
+                self._commanded_mode = hardware_mode
+            return
+        self._commanded_mode = hardware_mode
+        self._readiness_hardware_unverified = False
 
     def _log_plan_charge(self, key: str, msg: str, *args: Any) -> None:
         """Log at INFO on the first occurrence per price context, then DEBUG."""
@@ -2104,6 +2144,7 @@ class StateMachine:
     ) -> None:
         """Finalize successful mode transition."""
         self._commanded_mode = desired
+        self._mode_inferred_blind = False
         self._mode_desired_since.clear()
 
         if self._decision_tracker is not None and not self._get_switch_state("dry_run"):
@@ -2680,6 +2721,7 @@ class StateMachine:
                     )
                     if probe_mode is not None:
                         self._commanded_mode = probe_mode
+                        self._mode_inferred_blind = False
                         self._readiness_hardware_unverified = False
                     self._tesla_override_detected = False
                     self._tesla_override_detected_at = None
@@ -3060,6 +3102,7 @@ class StateMachine:
 
         """
         self._commanded_mode = mode
+        self._mode_inferred_blind = False
         self._manual_mode = mode
         self._mode_desired_since.clear()
         # Issue #966: the user has taken over, so the automation's pending

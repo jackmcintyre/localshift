@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from custom_components.localshift.computation_engine import ComputationEngine
 from custom_components.localshift.const import (
     PLAN_MISSING_LIMIT_MINUTES,
     BatteryMode,
@@ -32,20 +33,46 @@ class _Planner:
         self.rig = rig
         self.plan_mode = plan_mode
         self.state = "ok"
+        self.flag = None  # the provider's demand-window flag; None = the clock
 
     def compute_derived_values(self, data):
         data.plan_made = False
         if self.state == "raise":
             raise RuntimeError("boom")
+        ComputationEngine._detect_hardware_modes(MagicMock(), data)
+        in_window = self.flag if self.flag is not None else self.rig.now.hour >= 15
+        data.demand_window_active = (
+            self.rig.switches["demand_window_block"] and in_window
+        )
         if self.state == "none":
             return
         data.plan_made = True
         if data.mode_decision_allowed:
             data.active_mode = self.plan_mode
+        if self.state == "late":
+            raise RuntimeError("a step after the optimizer")
+
+
+def test_computing_clears_the_last_plan_first():
+    data = CoordinatorData()
+    data.manual_override = True
+
+    ComputationEngine(
+        MagicMock(), MagicMock(options={}), MagicMock(), lambda key: False
+    ).compute_derived_values(data)
+
+    assert data.plan_made is False
+
+
+def _new_rig(**switches):
+    switches = {"demand_window_block": True, **switches}
+    rig = _Rig(switches=switches)
+    rig.switches = switches
+    return rig
 
 
 def _rig(mode, start="14:00", **switches):
-    rig = _Rig(switches={"demand_window_block": True, **switches})
+    rig = _new_rig(**switches)
     hour, minute = map(int, start.split(":"))
     rig.now = T0.replace(hour=hour, minute=minute)
     rig.engine = _Planner(rig, mode)
@@ -94,7 +121,8 @@ def test_a_charge_already_in_the_window_stops_on_the_first_planless_tick(state):
 def test_off_the_window_a_plan_is_missed_for_ten_minutes_first(mode, state):
     rig = _rig(mode, "10:00")
 
-    _run(rig, PLAN_MISSING_LIMIT_MINUTES, state)
+    assert PLAN_MISSING_LIMIT_MINUTES == 10
+    _run(rig, 10, state)
     assert rig.machine._commanded_mode == mode
     rig.controller.set_self_consumption.assert_not_awaited()
 
@@ -114,14 +142,56 @@ def test_one_missed_cycle_in_the_window_leaves_an_export_alone(mode):
     assert rig.writes == 0
 
 
-def test_demand_window_switch_off_leaves_only_the_time_limit():
+@pytest.mark.parametrize("state", FAILURES)
+def test_demand_window_switch_off_leaves_only_the_time_limit(state):
     rig = _rig(BatteryMode.GRID_CHARGING, "15:30", demand_window_block=False)
 
-    _run(rig, PLAN_MISSING_LIMIT_MINUTES, "none")
+    _run(rig, PLAN_MISSING_LIMIT_MINUTES, state)
     assert rig.machine._commanded_mode == BatteryMode.GRID_CHARGING
 
-    _run(rig, 1, "none")
+    _run(rig, 1, state)
     assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+
+@pytest.mark.parametrize(
+    ("commanded", "wanted", "writes"),
+    [
+        (BatteryMode.SELF_CONSUMPTION, BatteryMode.GRID_CHARGING, 0),
+        (BatteryMode.GRID_CHARGING, BatteryMode.SELF_CONSUMPTION, 1),
+    ],
+    ids=["only wanted", "only running"],
+)
+def test_the_window_rule_covers_a_running_and_a_wanted_charge(
+    commanded, wanted, writes
+):
+    rig = _rig(BatteryMode.SELF_CONSUMPTION, "15:30")
+    rig.machine._commanded_mode = commanded
+    rig.data.active_mode = wanted
+
+    _run(rig, 1, "none")
+
+    assert rig.writes == writes
+    rig.controller.set_force_charge.assert_not_awaited()
+
+
+def test_an_outage_that_is_not_the_plan_raises_no_alert(caplog):
+    rig = _rig(BatteryMode.GRID_CHARGING, "15:30")
+    rig.machine.entity_validator.should_allow_control_writes.return_value = False
+    rig.lose_prices()
+
+    _run(rig, 5)
+
+    rig.notifications.send_transition_failed_notification.assert_not_awaited()
+
+
+def test_no_plan_falls_back_while_only_the_forecast_is_missing(caplog):
+    rig = _rig(BatteryMode.GRID_CHARGING, "09:00")
+    rig.lose_forecast()
+
+    _run(rig, 11, "none")
+
+    assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+    assert "No optimizer plan since" in caplog.text
 
 
 def test_a_plan_that_comes_and_goes_stops_once_and_restarts_once():
@@ -184,6 +254,13 @@ def test_a_raising_cycle_logs_once_per_outage_and_acts_on_nothing(caplog):
     assert len(records) == 1
     assert records[0].exc_info
 
+    _run(rig, 1, "none")  # computes, but the outage is still open
+    with caplog.at_level(logging.ERROR):
+        _run(rig, 3, "raise")
+    assert [r for r in caplog.records if "Computing derived" in r.getMessage()] == (
+        records
+    )
+
     _run(rig, 3)
     caplog.clear()
     with caplog.at_level(logging.ERROR):
@@ -231,8 +308,7 @@ def test_a_vetoed_fallback_in_the_window_tells_the_user_once():
     assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
 
 
-def test_a_failing_write_in_the_window_retries_on_the_backoff():
-    rig = _rig(BatteryMode.GRID_CHARGING, "15:00")
+def _failing_writes(rig):
     attempts = []
 
     async def fail(*args, **kwargs):
@@ -240,12 +316,172 @@ def test_a_failing_write_in_the_window_retries_on_the_backoff():
         return False
 
     rig.controller.set_self_consumption = AsyncMock(side_effect=fail)
+    return attempts
 
-    _run(rig, 100, "none")
 
-    gaps = [(b - a) // MINUTE for a, b in zip(attempts, attempts[1:], strict=False)]
-    assert gaps == [5, 10, 20, 30, 30]
+def test_a_failing_write_in_the_window_is_retried_every_evaluation():
+    rig = _rig(BatteryMode.GRID_CHARGING, "15:00")
+    attempts = _failing_writes(rig)
+
+    _run(rig, 20, "none")
+
+    assert len(attempts) == 20
     rig.notifications.send_transition_failed_notification.assert_awaited_once()
+
+
+def test_backoff_outside_the_window_does_not_carry_into_it():
+    rig = _rig(BatteryMode.GRID_CHARGING, "14:00")
+    attempts = _failing_writes(rig)
+
+    _run(rig, 59, "none")  # to 14:59
+    gaps = [(b - a) // MINUTE for a, b in zip(attempts, attempts[1:], strict=False)]
+    assert gaps == [5, 10, 20]
+    rig.notifications.send_transition_failed_notification.assert_not_awaited()
+
+    before = len(attempts)
+    _run(rig, 5, "none")  # 15:00 .. 15:04
+    assert len(attempts) == before + 5
+    rig.notifications.send_transition_failed_notification.assert_awaited_once()
+
+
+def test_no_alert_while_tesla_has_control():
+    rig = _rig(BatteryMode.GRID_CHARGING, "15:30")
+    rig.machine._handle_tesla_override_state = AsyncMock(return_value=True)
+
+    _run(rig, 5, "none")
+
+    assert rig.writes == 0
+    rig.notifications.send_transition_failed_notification.assert_not_awaited()
+
+
+def test_each_outage_alerts_once():
+    rig = _rig(BatteryMode.GRID_CHARGING, "15:30")
+    veto = rig.machine.entity_validator.should_allow_control_writes
+    for outage in (1, 2):
+        veto.return_value = False
+        rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+        _run(rig, 3, "none")
+        veto.return_value = True
+        _run(rig, 1, "none")
+        _run(rig, 3)
+        assert (
+            rig.notifications.send_transition_failed_notification.await_count == outage
+        )
+
+
+@pytest.mark.parametrize("state", ["raise", "late"])
+def test_no_health_check_on_a_failed_cycle(state):
+    rig = _rig(BatteryMode.SELF_CONSUMPTION, "09:00")
+    rig.data.operation_mode = "self_consumption"
+    rig.lose_prices()  # the gate runs the health check in this outage
+    _run(rig, 8)
+    rig.controller.verify_current_state.assert_awaited()
+    rig.controller.verify_current_state.reset_mock()
+
+    _run(rig, 8, state)
+
+    rig.controller.verify_current_state.assert_not_awaited()
+
+
+def test_a_cycle_that_fails_after_the_plan_still_counts_as_no_plan():
+    rig = _rig(BatteryMode.GRID_CHARGING, "09:00")
+
+    _run(rig, 11, "late")
+
+    assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+
+def test_the_startup_grace_is_not_counted():
+    rig = _restart("09:00")
+    rig.machine._startup_grace_until = rig.now + timedelta(minutes=5)
+
+    _run(rig, 14, "none")  # nine minutes after the grace ends at 09:05
+    assert rig.data.plan_missing_since is None
+
+    _run(rig, 1, "none")
+    assert rig.data.plan_missing_since is not None
+
+
+@pytest.mark.parametrize("closing", ["none", "raise", "late"])
+def test_a_decision_stays_owed_until_a_real_plan_has_used_it(closing):
+    rig = _rig(BatteryMode.GRID_CHARGING, "09:00")
+    _run(rig, 11, "none")
+    _run(rig, 2, "ok")  # flat price from here on
+    _run(rig, 1, closing)  # the cycle that closes the outage
+
+    _run(rig, 4, "ok")
+
+    assert rig.machine._commanded_mode == BatteryMode.GRID_CHARGING
+
+
+def _minutes_until_stopped(rig, minutes):
+    """Evaluate a raising compute until SELF_CONSUMPTION is written."""
+    for minute in range(1, minutes + 1):
+        _run(rig, 1, "raise")
+        if rig.controller.set_self_consumption.await_count:
+            return minute
+    return None
+
+
+@pytest.mark.parametrize(("start", "limit"), [("14:30", 12), ("15:05", 2)])
+def test_a_reload_that_raises_from_the_first_pass_is_bounded(start, limit):
+    """No switch event: only the evaluations can end the charge."""
+    rig = _restart(start)
+
+    stopped = _minutes_until_stopped(rig, 90)
+
+    assert stopped is not None and stopped <= limit
+
+
+def test_a_blind_guess_is_not_verified_by_a_cycle_that_raised():
+    rig = _restart("14:53")
+    _run(rig, 2, "raise")
+    status = dict(rig.data.automation_ready_status)
+    rig.data.automation_ready = False
+    rig.data.automation_ready_status = {**status, "prices_available": False}
+    _run(rig, 1, "raise")
+    rig.data.automation_ready = True
+    rig.data.automation_ready_status = status
+
+    assert _minutes_until_stopped(rig, 30) <= 5  # 15:01 at the latest
+
+
+def test_the_first_successful_compute_reads_the_mode_again():
+    """Guessed blind as self consumption, so only a re-read finds the charge."""
+    rig = _restart("09:00")
+    _run(rig, 2, "raise")
+    assert rig.machine._commanded_mode == BatteryMode.SELF_CONSUMPTION
+
+    _run(rig, 1, "none")
+
+    rig.controller.set_self_consumption.assert_awaited_once()
+
+
+def test_a_first_compute_with_inputs_still_missing_keeps_the_charge_unverified():
+    rig = _restart("09:00")
+    _run(rig, 2, "raise")
+    rig.data.automation_ready = False
+    rig.data.automation_ready_status = {
+        "soc": False,
+        "prices_available": True,
+        "operation_mode": True,
+        "backup_reserve": True,
+    }
+
+    _run(rig, 1)
+
+    assert rig.machine._commanded_mode == BatteryMode.GRID_CHARGING
+    assert rig.machine._readiness_hardware_unverified
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_the_window_is_the_flag_computing_set(flag):
+    rig = _rig(BatteryMode.GRID_CHARGING, "15:30" if not flag else "09:00")
+    rig.engine.flag = flag
+
+    _run(rig, 1, "none")
+
+    assert rig.writes == int(flag)
 
 
 def test_a_restart_with_no_plan_stops_the_charge_once():
@@ -274,13 +510,12 @@ class _Held(_Planner):
 
 def _restart(start, **kwargs):
     """A restart mid grid charge: hardware in backup, nothing decided yet."""
-    rig = _Rig(switches={"demand_window_block": True, **kwargs})
+    rig = _new_rig(**kwargs)
     hour, minute = map(int, start.split(":"))
     rig.now = T0.replace(hour=hour, minute=minute)
     rig.engine = _Planner(rig, BatteryMode.GRID_CHARGING)
     rig.data.operation_mode = "backup"
-    rig.data.backup_reserve = 80
-    rig.data.force_charge_active = True
+    rig.data.backup_reserve = 80  # the derived flags are left for computing
     rig.machine._startup_grace_until = rig.now + timedelta(seconds=30)
     return rig
 
@@ -349,6 +584,7 @@ def test_status_says_there_is_no_plan():
     attributes = sensor.extra_state_attributes
 
     assert sensor._attr_native_value == "not_ready"
+    assert attributes["automation_ready"] is False
     assert any("No optimizer plan since" in m for m in attributes["missing_inputs"])
 
 
@@ -359,7 +595,7 @@ def test_status_says_there_is_no_plan():
 def test_the_facade_says_whether_the_cycle_made_a_plan(soc, expected, frozen):
     data = CoordinatorData()
     data.soc = soc
-    data.plan_made = False
+    data.plan_made = not expected
     data.mode_decision_allowed = not frozen
     facade = _facade_with_stub_planner("forecast_current")
     facade._planner.plan.return_value.decisions = [MagicMock()]
