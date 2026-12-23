@@ -344,6 +344,18 @@ def test_backoff_outside_the_window_does_not_carry_into_it():
     rig.notifications.send_transition_failed_notification.assert_awaited_once()
 
 
+@pytest.mark.parametrize(("start", "writes"), [("15:00", 2), ("09:00", 0)])
+def test_a_failed_stop_is_retried_while_the_recovery_is_confirmed(start, writes):
+    rig = _rig(BatteryMode.GRID_CHARGING, start)
+    attempts = _failing_writes(rig)
+    _run(rig, 11 if start == "09:00" else 2, "none")
+    before = len(attempts)
+
+    _run(rig, 2, "ok")  # the outage closes on the third good cycle
+
+    assert len(attempts) - before == writes
+
+
 def test_no_alert_while_tesla_has_control():
     rig = _rig(BatteryMode.GRID_CHARGING, "15:30")
     rig.machine._handle_tesla_override_state = AsyncMock(return_value=True)

@@ -381,8 +381,10 @@ A cycle has no plan when the optimizer builds no slots, cannot use the SOC, rais
 Having no plan is a missing input of the readiness gate once it has lasted 10 minutes (`PLAN_MISSING_LIMIT_MINUTES`), and at once for a grid or boost charge inside the demand window. The gate then writes SELF_CONSUMPTION through the same fallback as other readiness outages, without its two-minute hold, and resumes after plans have been back for 60 seconds. Automation readiness reads "not ready" with the time the plan was lost.
 
 - With the Demand Window Block switch off there is no window arm: only the 10-minute limit applies.
-- With Demand Window From Amber on and derived values raising, the window is judged from the configured times and the last flag read.
-- If the write is blocked by the control entities or fails, it is retried (5, 10, 20, then every 30 minutes) and a "Transition Failed" notification is sent once when this is inside the demand window.
+- The window is the demand-window flag computed in that cycle; only when computing raised is it judged from the clock and the last flag read.
+- If the write is blocked by the control entities or fails, it is retried after 5, 10, 20, then every 30 minutes. While a charge is running inside the demand window it is retried on every evaluation, including while a recovery is being confirmed, and a "Transition Failed" notification is sent once.
+- A mode read from the hardware while computing was raising counts as unverified, and is read again after the first cycle that computes.
+- A recovery leaves one decision owed until a cycle with a real plan has used it.
 - Manual picks, automation off and dry run are untouched (dry run writes nothing).
 
 ## Decision Telemetry

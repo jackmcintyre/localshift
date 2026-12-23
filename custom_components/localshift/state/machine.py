@@ -1051,7 +1051,10 @@ class StateMachine:
             # the recovery confirm window, so keep holding. Override detection
             # and health checks are not run in this hold: it lasts about a
             # minute, and a tick or two of delay in either is harmless.
-            return self._readiness_lost_since is not None
+            if self._readiness_lost_since is None:
+                return False
+            await self._retry_stop_during_recovery(data, now)
+            return True
 
         self._readiness_ok_since = None
         if self._readiness_lost_since is None:
@@ -1096,6 +1099,24 @@ class StateMachine:
             # Tesla re-enabling grid charging behind a SELF_CONSUMPTION command.
             await self._perform_health_check(data)
         return True
+
+    async def _retry_stop_during_recovery(
+        self, data: CoordinatorData, now: datetime
+    ) -> None:
+        """Retry a failed or vetoed stop that cannot wait out the recovery.
+
+        Only a charge still running in the demand window (#1406).
+        """
+        if not (
+            self._readiness_fallback_done
+            and self._commanded_mode in _CHARGE_MODES
+            and self._charging_in_demand_window(data)
+        ):
+            return
+        override_skip = await self._handle_tesla_override_state(
+            data, now, probe_mode=BatteryMode.SELF_CONSUMPTION
+        )
+        await self._attempt_readiness_fallback(data, now, override_skip)
 
     def _health_check_possible_while_gated(self, data: CoordinatorData) -> bool:
         """True when the normal health check can run during a gated outage.
