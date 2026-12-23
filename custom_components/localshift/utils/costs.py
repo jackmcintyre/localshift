@@ -245,6 +245,10 @@ class CostTracker:
         # SOC gain (kWh) observed since the previous sample, attributed to grid
         # charging when we are charging from the grid. Skip the first sample
         # (no baseline) and ignore SOC drops.
+        if not data.soc_available:
+            # #1312: the 0.0 placeholder must not become a baseline or "not full".
+            self._last_soc_pct = None
+            return
         if self._last_soc_pct is not None and charging_from_grid:
             soc_delta_pct = data.soc - self._last_soc_pct
             if soc_delta_pct > 0:

@@ -83,7 +83,12 @@ class ExcessSolarSignalsEngine:
         hourly_avg_kw = self._get_historical_hourly_averages()
         recent_load_kw = self._recent_load_1hr_getter()
 
-        current_excess_kw = max(0.0, data.solar_power_kw - data.load_power_kw)
+        # #1312: with the load unreadable there is no known surplus.
+        current_excess_kw = (
+            max(0.0, data.solar_power_kw - data.load_power_kw)
+            if data.load_power_available
+            else 0.0
+        )
         data.current_excess_rate_kw = round(current_excess_kw, 2)
 
         current_5min = (now_dt.minute // 5) * 5
@@ -236,7 +241,9 @@ class ExcessSolarSignalsEngine:
 
         battery_charging = data.battery_power_kw < -0.1
         battery_near_full = data.soc > 80
-        solar_exceeds_load = data.solar_power_kw > data.load_power_kw + 0.5
+        solar_exceeds_load = (
+            data.load_power_available and data.solar_power_kw > data.load_power_kw + 0.5
+        )
 
         data.excess_solar_available = (
             solar_exceeds_load

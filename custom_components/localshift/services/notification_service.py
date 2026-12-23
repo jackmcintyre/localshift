@@ -589,9 +589,14 @@ class NotificationService:
                 "will re-probe every 30 min."
             )
             title = f"{dry_run_prefix}{NOTIFICATION_PREFIX}Tesla Override Detected"
+            reserve = (
+                "unknown"
+                if data.backup_reserve is None
+                else f"{data.backup_reserve:.0f}%"
+            )
             message = (
                 f"Tesla has taken control of the Powerwall "
-                f"(op={data.operation_mode}, reserve={data.backup_reserve:.0f}%). "
+                f"(op={data.operation_mode}, reserve={reserve}). "
                 f"{corroboration} Yielding control. Battery at {data.soc:.0f}%."
             )
         else:

@@ -339,29 +339,6 @@ class TestOptimizerSafetyGate:
         assert result.allowed is False
         assert result.block_reason == "optimizer_solve_failed"
 
-    def test_gate_blocks_on_stale_forecast(self):
-        """Stale forecast should block admission."""
-        gate = OptimizerSafetyGate({})
-        gate._forecast_freshness_minutes = 5
-
-        class MockData:
-            optimizer_summary = {"cycle_timestamp_iso": "2026-01-01T09:00:00Z"}
-
-        optimizer_result = OptimizerResult(success=True, decisions=[object()])
-
-        with patch(
-            "custom_components.localshift.engine.optimizer_runner.datetime"
-        ) as mock_datetime:
-            mock_datetime.fromisoformat.side_effect = datetime.fromisoformat
-            mock_datetime.now.return_value = datetime(2026, 1, 1, 10, 0, 0, tzinfo=UTC)
-            mock_datetime.UTC = UTC
-            result = gate.check_admission(
-                data=MockData(), optimizer_result=optimizer_result
-            )
-
-        assert result.allowed is False
-        assert result.block_reason == "forecast_stale"
-
     def test_gate_blocks_when_no_decisions(self):
         """Empty decisions should block admission."""
         gate = OptimizerSafetyGate({})
@@ -375,21 +352,8 @@ class TestOptimizerSafetyGate:
     def test_gate_allows_valid(self):
         """Passing checks should allow optimizer execution."""
         gate = OptimizerSafetyGate({})
-        gate._forecast_freshness_minutes = 60
-
-        class MockData:
-            optimizer_summary = {"cycle_timestamp_iso": "2026-01-01T09:59:00Z"}
-
         optimizer_result = OptimizerResult(success=True, decisions=[object()])
 
-        with patch(
-            "custom_components.localshift.engine.optimizer_runner.datetime"
-        ) as mock_datetime:
-            mock_datetime.fromisoformat.side_effect = datetime.fromisoformat
-            mock_datetime.now.return_value = datetime(2026, 1, 1, 10, 0, 0, tzinfo=UTC)
-            mock_datetime.UTC = UTC
-            result = gate.check_admission(
-                data=MockData(), optimizer_result=optimizer_result
-            )
+        result = gate.check_admission(data=object(), optimizer_result=optimizer_result)
 
         assert result.allowed is True

@@ -362,6 +362,14 @@ class TickScheduler:
         now = dt_util.now()
         current_power = self._coordinator.data.solar_power_kw
 
+        if not getattr(self._coordinator.data, "solar_power_available", True):
+            # #1312: drop the baseline so the outage is not covered time.
+            self._last_solar_power_timestamp = None
+            self._last_solar_power_kw = None
+            self._flush_completed_periods(tracker, now.astimezone())
+            tracker.evict_stale_pendings()
+            return
+
         if self._last_solar_power_timestamp is None:
             self._last_solar_power_timestamp = now
             self._last_solar_power_kw = current_power

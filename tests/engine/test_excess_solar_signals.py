@@ -734,3 +734,12 @@ class TestWindowSignalDirect:
         )
 
         assert (signal, kw) == ("HOLD", 0.0)
+
+
+@pytest.mark.parametrize("load_available", [True, False])
+def test_an_unreadable_load_is_not_surplus_solar(wired, load_available):
+    """#1312: a 0.0 placeholder load is not a house drawing nothing."""
+    data = wired(load_power_kw=0.0, load_power_available=load_available)
+
+    assert data.excess_solar_available is load_available
+    assert (data.current_excess_rate_kw > 0) is load_available

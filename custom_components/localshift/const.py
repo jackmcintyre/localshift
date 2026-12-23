@@ -606,8 +606,6 @@ PLATFORMS = ["sensor", "binary_sensor", "number", "switch", "button", "select"]
 # Optimizer is always active after Phase 4 — shadow/assist modes removed.
 # All optimizer_control_mode and optimizer_enabled config removed.
 
-OPTIMIZER_FORECAST_FRESHNESS_MINUTES = 30
-"""Maximum forecast age in minutes for active mode admission."""
 
 # -----------------------------------------------------------------------------
 # State Machine Timing Constants
