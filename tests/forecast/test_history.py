@@ -1,5 +1,6 @@
 """Tests for HistoryFetcher helper methods extracted during complexity refactoring."""
 
+import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, AsyncMock, patch
@@ -2308,3 +2309,69 @@ class TestRecencyWeighting:
         assert bool(weekday_avg) is enabled and bool(weekday_counts) is enabled
         assert bool(daily_avg) is enabled and bool(daily_counts) is enabled
         assert history_fetcher.get_cached_hourly_averages()
+
+
+def _result(kw, hours=24):
+    return {
+        "combined_avg": dict.fromkeys(range(hours), kw),
+        "combined_counts": dict.fromkeys(range(hours), 1),
+        "profile_source": "combined_fallback",
+    }
+
+
+@contextmanager
+def _recorder(results, running=None):
+    """Each read takes the next result; ``running`` records overlap."""
+    from homeassistant.components import recorder
+
+    reads = iter(results)
+
+    async def job(*args):
+        if running is not None:
+            running.append(running[-1] + 1)
+        await asyncio.sleep(0)
+        if running is not None:
+            running.append(running[-1] - 1)
+        return next(reads)
+
+    instance = MagicMock(async_add_executor_job=job)
+    with patch.object(recorder, "get_instance", return_value=instance):
+        yield
+
+
+async def test_a_refresh_reads_again_although_today_is_cached(history_fetcher):
+    with _recorder([_result(1.0), _result(2.0)]):
+        await history_fetcher.async_get_historical_hourly_averages("sensor.load")
+        assert await history_fetcher.async_refresh_historical_load("sensor.load")
+
+    assert history_fetcher.get_cached_hourly_averages()[0] == 2.0
+
+
+@pytest.mark.parametrize("bad", [{}, _result(9.0, hours=5)], ids=["failed", "short"])
+async def test_a_bad_refresh_keeps_the_old_profile_and_its_label(history_fetcher, bad):
+    with _recorder([_result(1.0), dict(bad)]):
+        await history_fetcher.async_get_historical_hourly_averages("sensor.load")
+        assert not await history_fetcher.async_refresh_historical_load("sensor.load")
+
+    assert history_fetcher.get_cached_hourly_averages()[0] == 1.0
+    assert history_fetcher._historical_load_source == "statistics"
+
+
+async def test_a_bad_first_read_is_labelled_as_the_fallback(history_fetcher):
+    with _recorder([{}]):
+        assert not await history_fetcher.async_refresh_historical_load("sensor.load")
+
+    assert history_fetcher._historical_load_source == "live_load_fallback"
+
+
+async def test_two_refreshes_and_a_tick_never_read_at_once(history_fetcher):
+    running = [0]
+    with _recorder([_result(1.0), _result(2.0), _result(3.0)], running):
+        await asyncio.gather(
+            history_fetcher.async_refresh_historical_load("sensor.load"),
+            history_fetcher.async_refresh_historical_load("sensor.load"),
+            history_fetcher.async_get_historical_hourly_averages("sensor.load"),
+        )
+
+    assert max(running) == 1
+    assert history_fetcher.get_cached_hourly_averages()[0] == 2.0

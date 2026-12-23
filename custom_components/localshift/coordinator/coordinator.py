@@ -1155,11 +1155,25 @@ class LocalShiftCoordinator:
             int(parts[0]), int(parts[1]), int(parts[2]) if len(parts) > 2 else 0
         )
 
-    async def async_clear_historical_cache(self) -> None:
-        """Clear historical load cache to force forecast refresh."""
-        if self._computation_engine is not None:
-            self._computation_engine.clear_historical_cache()
-            _LOGGER.info("Historical load cache cleared")
+    async def async_refresh_historical_cache(self) -> bool:
+        """Re-read the load history now (#1319).
+
+        The old profile stays in place until the new one has loaded, so no plan
+        is ever built without one. Returns False if the read failed or came
+        back too short.
+        """
+        if self._computation_engine is None:
+            return False
+        try:
+            loaded = await self._computation_engine.async_refresh_historical_load(
+                self.get_entity_id(CONF_TESLEMETRY_LOAD_POWER)
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Load history re-read failed", exc_info=True)
+            return False
+        if not loaded:
+            _LOGGER.warning("Load history re-read gave too little data")
+        return loaded
 
     async def _refresh_weather_forecast(self) -> None:
         """Refresh temperature forecast from weather entity."""

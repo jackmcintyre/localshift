@@ -1612,3 +1612,23 @@ class TestRecomputeDecisionContract:
 
         state_machine.invalidate_decision_fingerprint.assert_called_once()
         state_machine.suppress_next_plan_charge_grant.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "outcome", [True, False, RuntimeError("recorder")], ids=["ok", "short", "raised"]
+)
+async def test_history_refresh_reports_whether_it_loaded(outcome):
+    coordinator = LocalShiftCoordinator.__new__(LocalShiftCoordinator)
+    coordinator.get_entity_id = MagicMock(return_value="sensor.load")
+    engine = coordinator._computation_engine = MagicMock()
+    engine.async_refresh_historical_load = AsyncMock(side_effect=[outcome])
+
+    assert await coordinator.async_refresh_historical_cache() is (outcome is True)
+    engine.clear_historical_cache.assert_not_called()
+
+
+async def test_history_refresh_without_an_engine_reports_failure():
+    coordinator = LocalShiftCoordinator.__new__(LocalShiftCoordinator)
+    coordinator._computation_engine = None
+
+    assert await coordinator.async_refresh_historical_cache() is False

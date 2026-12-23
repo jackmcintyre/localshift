@@ -1043,6 +1043,10 @@ class ComputationEngine:
             entity_id
         )
 
+    async def async_refresh_historical_load(self, entity_id: str) -> bool:
+        """Read the load history again; False leaves the old profile in place."""
+        return await self._history_fetcher.async_refresh_historical_load(entity_id)
+
     async def async_get_recent_load_1hr(self, entity_id: str) -> float:
         """Get average load over the last 1 hour from HA statistics.
 

@@ -14,6 +14,7 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -88,11 +89,17 @@ class UpdateForecastButton(LocalShiftButtonBase):
 
     async def async_press(self) -> None:
         """Handle button press."""
-        # Clear historical cache to force refresh
-        await self.coordinator.async_clear_historical_cache()
+        # Re-read the load history first, so the plan below is built on it
+        refreshed = await self.coordinator.async_refresh_historical_cache()
 
         # Trigger coordinator refresh to regenerate forecast
         await self.coordinator.async_evaluate_state_machine()
+
+        if not refreshed:
+            raise HomeAssistantError(
+                "Forecast updated, but the load history could not be re-read. "
+                "Any earlier load profile is still in use."
+            )
 
         if self.coordinator._notification_service is not None:
             await (

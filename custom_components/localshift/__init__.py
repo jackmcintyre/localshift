@@ -6,6 +6,7 @@ solar forecasts, and demand window timing.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -50,25 +51,44 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -
     entry.runtime_data = coordinator
 
     # Start listening to external entities. Home Assistant does not unload an
-    # entry whose setup raised, so a failed start must drop its own shutdown
-    # listener and timers, or they outlive it and race the next setup's
-    # coordinator (Issue #1148).
+    # entry whose setup raised or was cancelled, so any failure from here must
+    # drop the coordinator's own shutdown listener and timers, or they keep
+    # commanding the battery and race the next setup's coordinator (Issues
+    # #1148, #1314).
     try:
         await coordinator.async_start()
-    except Exception:
+
+        # Forward setup to all platforms
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+        async_register_services(hass)
+    except BaseException:
         coordinator.stop_listening()
+        await _async_discard_partial_setup(hass, entry)
         raise
-
-    # Forward setup to all platforms
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    async_register_services(hass)
 
     # Listen for options updates
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     _LOGGER.info("LocalShift integration set up successfully")
     return True
+
+
+async def _async_discard_partial_setup(
+    hass: HomeAssistant, entry: LocalShiftConfigEntry
+) -> None:
+    """Remove what a failed setup left behind, so the next one can succeed.
+
+    A platform still registered would refuse to be set up again. Errors are
+    swallowed: most platforms were never loaded, and the caller re-raises the
+    failure that matters.
+    """
+    for platform in PLATFORMS:
+        with contextlib.suppress(Exception):
+            await hass.config_entries.async_forward_entry_unload(entry, platform)
+    with contextlib.suppress(Exception):
+        if not hass.config_entries.async_loaded_entries(DOMAIN):
+            async_unregister_services(hass)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -> bool:
