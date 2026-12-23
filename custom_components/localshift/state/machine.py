@@ -896,7 +896,7 @@ class StateMachine:
             return True
 
         self._startup_grace_until = None
-        if self._compute_failed:
+        if self._compute_failed or self._mode_unreadable(data):
             self._mode_inferred_blind = True
             self._readiness_hardware_unverified = True
 
@@ -955,6 +955,10 @@ class StateMachine:
         if not status:
             return (list(data.automation_ready_missing) or ["unknown"]) + plan
         return [k for k in READINESS_GATE_INPUTS if status.get(k) is False] + plan
+
+    def _mode_unreadable(self, data: CoordinatorData) -> bool:
+        """The gate's verdict that the hardware's mode cannot be read."""
+        return "operation_mode" in self._gate_missing(data)
 
     def _note_plan(self, data: CoordinatorData, failed: bool) -> None:
         """Decide whether having no plan counts as a missing input (#1406).
@@ -1538,7 +1542,10 @@ class StateMachine:
                     self._settle_restart_decision(data)
                     self._check_blind_inference(data)
                 elif self._restart_undecided and data.mode_decision_allowed:
-                    self.invalidate_decision_fingerprint("computing raised")
+                    self.invalidate_decision_fingerprint(
+                        "computing raised",
+                        logging.DEBUG if data.manual_override else logging.INFO,
+                    )
                 self._note_plan(data, self._compute_failed)
                 # Issue #1305: the facade has run, so close the window before the
                 # transition awaits. They hold the lock for many seconds, and an
@@ -1742,14 +1749,19 @@ class StateMachine:
         # False when frozen, or when the price-boundary gap handed the token back.
         if not (self._restart_undecided and data.mode_decision_allowed):
             return
-        if data.debug_mode_source == "fallback" or not data.plan_made:
+        if data.manual_override:
+            # Still owed when manual ends. Quiet: this repeats every evaluation.
+            self.invalidate_decision_fingerprint(
+                "decision owed until manual override ends", logging.DEBUG
+            )
+        elif data.debug_mode_source == "fallback" or not data.plan_made:
             self.invalidate_decision_fingerprint("no plan yet for an owed decision")
         else:
             self._restart_undecided = False
 
     def _check_blind_inference(self, data: CoordinatorData) -> None:
         """Guess the mode again, now that computing has read the hardware."""
-        if not self._mode_inferred_blind:
+        if not self._mode_inferred_blind or self._mode_unreadable(data):
             return
         self._mode_inferred_blind = False
         hardware_mode = self.infer_current_hardware_mode(data)
@@ -3135,7 +3147,9 @@ class StateMachine:
             mode.value,
         )
 
-    def invalidate_decision_fingerprint(self, reason: str) -> None:
+    def invalidate_decision_fingerprint(
+        self, reason: str, level: int = logging.INFO
+    ) -> None:
         """Force the next evaluation to be an allowed decision (#622 gate replacement).
 
         Clears the stored decision-context fingerprint so the next evaluation
@@ -3147,10 +3161,11 @@ class StateMachine:
         update the plan but must not grant a mode change (the invariant holds).
 
         Args:
-            reason: Human-readable reason for the invalidation (logged at INFO).
+            reason: Human-readable reason for the invalidation.
+            level: Log level for it.
 
         """
-        _LOGGER.info("Decision fingerprint invalidated: %s", reason)
+        _LOGGER.log(level, "Decision fingerprint invalidated: %s", reason)
         self._last_evaluated_fingerprint = None
         self._start_gate_refunded = False
         # Cleared with it, or the next grant would be misattributed to the plan

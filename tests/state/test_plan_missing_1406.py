@@ -4,6 +4,7 @@ Real state machine and readiness gate; the computation engine is a stub that
 leaves behind what a cycle with a plan, without one, or raising leaves.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
@@ -642,3 +643,122 @@ def test_a_blocked_safety_gate_is_no_plan(broken):
     )
 
     assert data.plan_made is False
+
+
+def _recovering(rig):
+    """A failed stop in the window, then good cycles again."""
+    attempts = _failing_writes(rig)
+    _run(rig, 2, "none")
+    return attempts
+
+
+def test_the_recovery_retry_yields_to_a_tesla_override():
+    rig = _rig(BatteryMode.GRID_CHARGING, "15:00")
+    attempts = _recovering(rig)
+    before = len(attempts)
+    override = rig.machine._handle_tesla_override_state = AsyncMock(return_value=True)
+
+    _run(rig, 1)
+
+    assert len(attempts) == before
+    assert override.await_args.kwargs["probe_mode"] == BatteryMode.SELF_CONSUMPTION
+
+
+def test_no_recovery_retry_outside_the_window_once_the_backoff_has_passed():
+    rig = _rig(BatteryMode.GRID_CHARGING, "09:00")
+    attempts = _failing_writes(rig)
+    _run(rig, 11, "none")
+    rig.machine._readiness_last_attempt = None
+    before = len(attempts)
+
+    _run(rig, 1)
+
+    assert len(attempts) == before
+
+
+@pytest.mark.parametrize("path", ["finalize", "reprobe", "manual_pick", "off"])
+def test_a_mode_that_is_now_known_is_not_guessed_again(path):
+    switches = {"automation_enabled": path != "off"}
+    rig = _rig(BatteryMode.SELF_CONSUMPTION, "09:00", **switches)
+    machine = rig.machine
+    machine._mode_inferred_blind = True
+
+    if path == "finalize":
+        asyncio.run(
+            machine._finalize_successful_transition(
+                rig.data, BatteryMode.SELF_CONSUMPTION, BatteryMode.GRID_CHARGING
+            )
+        )
+    elif path == "reprobe":
+        machine._detect_tesla_override = MagicMock(return_value=True)
+        machine._tesla_override_is_corroborated = MagicMock(return_value=False)
+        machine._tesla_override_detected = True
+        machine._tesla_override_detected_at = rig.now - timedelta(hours=1)
+        asyncio.run(
+            machine._handle_tesla_override_state(
+                rig.data, rig.now, probe_mode=BatteryMode.SELF_CONSUMPTION
+            )
+        )
+    elif path == "manual_pick":
+        machine.set_commanded_mode(BatteryMode.GRID_CHARGING)
+    else:
+        machine._handle_automation_disabled()
+
+    assert machine._mode_inferred_blind is False
+
+
+def test_the_mode_is_read_again_only_once():
+    rig = _restart("09:00")
+    _run(rig, 2, "raise")
+    _run(rig, 1)
+    rig.machine._commanded_mode = BatteryMode.PROACTIVE_EXPORT
+
+    rig.machine._check_blind_inference(rig.data)
+
+    assert rig.machine._commanded_mode == BatteryMode.PROACTIVE_EXPORT
+
+
+def _lose_mode(rig):
+    status = dict(rig.data.automation_ready_status)
+    rig.data.automation_ready = False
+    rig.data.automation_ready_status = {
+        **status,
+        "soc": True,
+        "prices_available": True,
+        "backup_reserve": True,
+        "operation_mode": False,
+    }
+    return status
+
+
+@pytest.mark.parametrize(("start", "limit"), [("14:30", 12), ("15:05", 2)])
+def test_a_mode_unreadable_at_grace_end_then_a_raising_compute_is_bounded(start, limit):
+    rig = _restart(start)
+    status = _lose_mode(rig)
+    _run(rig, 1)  # grace ends with a compute that works
+    rig.data.automation_ready = True
+    rig.data.automation_ready_status = status
+
+    stopped = _minutes_until_stopped(rig, 90)
+
+    assert stopped is not None and stopped <= limit
+
+
+def test_a_restart_in_manual_is_quiet_and_still_owes_the_decision(caplog):
+    rig = _restart("09:00")
+    rig.data.manual_override = True
+    rig.machine._manual_override_set_at = rig.now
+    with caplog.at_level(logging.INFO):
+        _run(rig, 2, "none")
+        caplog.clear()
+        _run(rig, 5, "none")
+        _run(rig, 2, "raise")
+
+    assert "fingerprint invalidated" not in caplog.text
+
+    rig.data.manual_override = False
+    rig.engine.plan_mode = BatteryMode.BOOST_CHARGING
+    assert rig.data.active_mode != BatteryMode.BOOST_CHARGING
+    _run(rig, 1)
+
+    assert rig.data.active_mode == BatteryMode.BOOST_CHARGING
