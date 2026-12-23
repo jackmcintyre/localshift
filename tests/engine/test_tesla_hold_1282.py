@@ -238,6 +238,33 @@ class TestHoldNudge:
         assert data.optimizer_precharge_backstop_active is False
         assert any("Tesla hold recognised" in e["reason"] for e in data.decision_log)
 
+    @pytest.mark.parametrize(
+        "lost",
+        [("battery",), ("grid",), ("battery", "grid")],
+        ids=["battery", "grid", "both"],
+    )
+    def test_a_hold_ends_at_target_with_power_unreadable(self, lost):
+        """#1312: kept past target, it re-latched the nudge every minute."""
+        facade = OptimizerFacade()
+        data = _data(soc=99.0)
+        cfg = _config(solar_topup_slack_min=10.0)
+        _hold_recognised(facade, data, cfg)
+        for sensor in lost:
+            setattr(data, f"{sensor}_power_available", False)
+
+        modes = [data.active_mode]
+        for minute in range(16, 36):
+            if data.active_mode == BatteryMode.BOOST_CHARGING:
+                data.soc = min(100.0, data.soc + 0.5)
+            _assign(facade, data, cfg, now=T0 + timedelta(minutes=minute))
+            modes.append(data.active_mode)
+
+        changes = sum(a != b for a, b in zip(modes, modes[1:], strict=False))
+        assert data.soc == 100.0
+        assert data.tesla_hold_active is False
+        assert changes <= 2
+        assert modes[-1] == BatteryMode.SELF_CONSUMPTION
+
     def test_planned_charge_is_held_back_while_waiting(self):
         facade = OptimizerFacade()
         data = _data()

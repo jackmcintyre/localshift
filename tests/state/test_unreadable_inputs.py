@@ -164,6 +164,10 @@ def test_one_unread_tick_still_records_the_period(bad):
         assert recorded[0][1] == 1.0
 
 
+def test_two_separate_unread_ticks_are_each_bridged():
+    assert _run_backfill(lambda minute: minute not in (5, 15)) == [(PERIOD, 1.0)]
+
+
 def test_a_completed_period_is_flushed_during_an_outage():
     assert _run_backfill(lambda minute: minute <= 25) == [(PERIOD, 0.833)]
 

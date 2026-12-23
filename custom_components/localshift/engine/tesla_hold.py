@@ -82,12 +82,16 @@ class TeslaHoldDetector:
         grid_kw: float | None,
     ) -> bool:
         """Feed one observation; return True while the hold is recognised."""
-        if soc is None or target is None or battery_kw is None or grid_kw is None:
+        if soc is None or target is None:
             return self.held
-        stale = self.last_seen is not None and now - self.last_seen > HOLD_MAX_GAP
+        # Before the power check: at target the hold is over whatever else is
+        # unreadable, and a hold kept past it re-latches the nudge every minute.
         if soc >= target:
             self.reset()
             return False
+        if battery_kw is None or grid_kw is None:
+            return self.held
+        stale = self.last_seen is not None and now - self.last_seen > HOLD_MAX_GAP
         self.last_seen = now
         if stale and not self.held:
             self.candidate_since = None
