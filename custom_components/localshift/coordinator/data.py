@@ -94,8 +94,9 @@ class CoordinatorData:
     solar_power_kw: float = 0.0
     load_power_kw: float = 0.0
     # False when the power entity cannot be read; the value above is then a 0.0
-    # placeholder, not a measurement (#1312). Grid and battery power need no
-    # flag: everything that reads them does nothing at 0.0.
+    # placeholder, not a measurement (#1312).
+    grid_power_available: bool = True
+    battery_power_available: bool = True
     solar_power_available: bool = True
     load_power_available: bool = True
     soc: float = 0.0

@@ -1065,8 +1065,13 @@ class OptimizerFacade:
                 dt_util.now(),
                 soc,
                 target,
-                getattr(data, "battery_power_kw", None),
-                getattr(data, "grid_power_kw", None),
+                # #1312: an unreadable reading is None, never a 0.0 observation.
+                data.battery_power_kw
+                if getattr(data, "battery_power_available", True)
+                else None,
+                data.grid_power_kw
+                if getattr(data, "grid_power_available", True)
+                else None,
             )
             data.tesla_hold_active = held
             # Runway slack None means the arm is blind (no interpretable runway), so

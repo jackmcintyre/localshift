@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -18,14 +19,26 @@ from custom_components.localshift.const import (
 )
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.coordinator.tick_scheduler import TickScheduler
+from custom_components.localshift.engine.optimizer_facade import (
+    _HOLD_OBSERVABLE_MODES,
+    OptimizerFacade,
+)
+from custom_components.localshift.forecast.load_deviation import (
+    LoadDeviationDetector,
+)
+from custom_components.localshift.forecast.solar_accuracy import SolarAccuracyTracker
 from custom_components.localshift.forecast.solar_events import SolarEventDetector
+from custom_components.localshift.services.notification_service import (
+    NotificationService,
+)
 from custom_components.localshift.state.reader import StateReader
 from custom_components.localshift.utils.costs import CostTracker
 
 AEDT = timezone(timedelta(hours=11))
 NOW = datetime(2026, 12, 12, 12, 10, tzinfo=AEDT)
+PERIOD = NOW.replace(minute=0).astimezone().strftime("%H:%M")
 POWER = ("grid_power", "battery_power", "solar_power", "load_power")
-FLAGGED = ("solar_power", "load_power")
+FLAGGED = POWER
 
 
 def _reader(states: dict[str, str], options: dict | None = None) -> StateReader:
@@ -138,7 +151,30 @@ def test_an_outage_does_not_count_as_covered_time():
 
 
 def test_a_fully_read_period_is_still_recorded():
-    assert _run_backfill(lambda minute: True) == [("12:00", 1.0)]
+    assert _run_backfill(lambda minute: True) == [(PERIOD, 1.0)]
+
+
+@pytest.mark.parametrize("bad", [0, 5, 10, 15, 20, 25, 30])
+def test_one_unread_tick_still_records_the_period(bad):
+    """#893: a single missing tick is bridged by the readings either side."""
+    recorded = _run_backfill(lambda minute: minute != bad)
+
+    assert [period for period, _ in recorded] == [PERIOD]
+    if bad:
+        assert recorded[0][1] == 1.0
+
+
+def test_a_completed_period_is_flushed_during_an_outage():
+    assert _run_backfill(lambda minute: minute <= 25) == [(PERIOD, 0.833)]
+
+
+def test_an_outage_restarts_the_onset_window():
+    detector = SolarEventDetector()
+    assert detector.evaluate(_daylight_data("1.5"), NOW) is False
+    detector.evaluate(_daylight_data("unavailable"), NOW + timedelta(minutes=5))
+
+    later = NOW + timedelta(minutes=11)
+    assert detector.evaluate(_daylight_data("1.5"), later) is False
 
 
 def test_unreadable_soc_is_not_a_baseline_for_cost_accrual():
@@ -151,7 +187,7 @@ def test_unreadable_soc_is_not_a_baseline_for_cost_accrual():
     tracker._accumulate_energy_kwh(data)
     assert data.export_while_battery_not_full_kwh_today == 0.0
 
-    data.soc, data.soc_available = 55.0, True
+    data.soc, data.soc_available = 65.0, True
     data.grid_power_kw = 3.0
     tracker._accumulate_energy_kwh(data)
     assert data.soc_gain_during_grid_charge_kwh_today == 0.0
@@ -203,4 +239,63 @@ def test_an_unreadable_weather_entity_clears_the_last_reading(state):
     reader._read_weather_state(data)
 
     assert data.weather_temperature_current == 0.0
-    assert data.weather_condition == "unknown"
+    assert data.weather_condition == "unavailable"
+
+
+@pytest.mark.parametrize("name", ["battery_power", "grid_power"])
+def test_the_tesla_hold_is_not_fed_an_unreadable_reading(name):
+    facade = OptimizerFacade.__new__(OptimizerFacade)
+    facade._tesla_hold = MagicMock(held=False)
+    facade._tesla_hold.update.return_value = False
+    data = CoordinatorData(battery_power_kw=0.0, grid_power_kw=-2.0, soc=50.0)
+    data.mode_backstop_allowed = True
+    data.active_mode = next(iter(_HOLD_OBSERVABLE_MODES))
+    setattr(data, f"{name}_available", False)
+    config = SimpleNamespace(demand_window_target_soc_pct=90)
+
+    facade._tesla_hold_mode(data, config, False)
+
+    args = facade._tesla_hold.update.call_args.args
+    assert args[3 if name == "battery_power" else 4] is None
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_an_unreadable_load_is_not_a_load_deviation(available):
+    data = CoordinatorData(load_power_available=available)
+    data.optimizer_last_apply_status = "ready_to_apply"
+    data.optimizer_apply_plan = {"mode": "self_consumption"}
+    data.optimizer_decisions = [{"timestamp_iso": NOW.isoformat()}]
+    data.load_forecast_slots = [3.5]
+    detector = LoadDeviationDetector()
+
+    fired = [detector.evaluate(data, NOW + timedelta(minutes=m)) for m in range(20)]
+
+    assert any(fired) is available
+
+
+def test_no_weather_reading_picks_no_weather_bucket():
+    tracker = SolarAccuracyTracker.__new__(SolarAccuracyTracker)
+    seen: list[str | None] = []
+
+    def metric(tod, weather, season, value):
+        seen.append(weather)
+
+    tracker._compute_context_metric = metric
+    tracker.get_bias_correction("morning", "unavailable", "summer")
+
+    assert seen == [None, None]
+    assert tracker._normalize_weather("unavailable") == "unavailable"
+
+
+def test_the_override_notification_copes_with_no_reserve_reading():
+    service = NotificationService.__new__(NotificationService)
+    service._is_notification_enabled = lambda switch: True
+    service._get_dry_run_prefix = lambda: ""
+    service.send_notification = AsyncMock()
+    data = CoordinatorData(operation_mode="self_consumption", backup_reserve=None)
+
+    asyncio.run(
+        service.send_tesla_override_notification(data, detected=True, corroborated=True)
+    )
+
+    assert "reserve=unknown" in str(service.send_notification.call_args)

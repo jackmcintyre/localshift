@@ -686,16 +686,16 @@ class StateReader:
         """
 
         # Teslemetry
-        data.grid_power_kw = (
-            self._read_float_optional(self._get_entity_id(CONF_TESLEMETRY_GRID_POWER))
-            or 0.0
+        grid_raw = self._read_float_optional(
+            self._get_entity_id(CONF_TESLEMETRY_GRID_POWER)
         )
-        data.battery_power_kw = (
-            self._read_float_optional(
-                self._get_entity_id(CONF_TESLEMETRY_BATTERY_POWER)
-            )
-            or 0.0
+        data.grid_power_available = grid_raw is not None
+        data.grid_power_kw = grid_raw if grid_raw is not None else 0.0
+        battery_raw = self._read_float_optional(
+            self._get_entity_id(CONF_TESLEMETRY_BATTERY_POWER)
         )
+        data.battery_power_available = battery_raw is not None
+        data.battery_power_kw = battery_raw if battery_raw is not None else 0.0
         solar_raw = self._read_float_optional(
             self._get_entity_id(CONF_TESLEMETRY_SOLAR_POWER)
         )
@@ -924,7 +924,8 @@ class StateReader:
             # #1310: a kept reading would be learned from as current. 0.0 is the
             # "no temperature" value that learning skips.
             data.weather_temperature_current = 0.0
-            data.weather_condition = "unknown"
+            # Not "unknown": that bias bucket also holds real conditions.
+            data.weather_condition = "unavailable"
             if state is None:
                 _LOGGER.warning("Weather entity %s not found", weather_entity)
             else:

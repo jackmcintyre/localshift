@@ -935,6 +935,7 @@ Attributes:
 |--------|---------|
 | `inactive` | Optimizer runtime plan is not currently active |
 | `no_current_slot` | No forecast slot matches the current time |
+| `no_reading` | The load power sensor is unreadable (#1312); the deviation timers restart |
 | `normal` | Deviation is below all trigger thresholds |
 | `pending` | A sustained or spike breach window is accumulating |
 | `cooldown` | Re-optimization is temporarily blocked after a recent trigger |

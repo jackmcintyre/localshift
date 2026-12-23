@@ -585,6 +585,8 @@ class SolarAccuracyTracker:
             return "unknown"
 
         condition_lower = condition.lower()
+        if condition_lower == "unavailable":
+            return "unavailable"
 
         if "sunny" in condition_lower or "clear" in condition_lower:
             return "sunny"
@@ -778,6 +780,9 @@ class SolarAccuracyTracker:
             ("time", time_of_day, None, None),
             ("global", None, None, None),
         )
+        if weather == "unavailable":
+            # #1310: no reading picks no weather bucket; use the overall rungs.
+            ladder = ladder[2:]
 
         for label, tod, wx, szn in ladder:
             result = self._compute_context_metric(

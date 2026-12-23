@@ -41,6 +41,22 @@ class LoadDeviationDetector:
             )
             return False
 
+        if not getattr(data, "load_power_available", True):
+            # #1312: no reading is not a deviation; the timers restart.
+            self._reset_windows()
+            self._write_diagnostics(
+                data,
+                status="no_reading",
+                triggered=False,
+                breach_type=None,
+                actual_kw=0.0,
+                forecast_kw=None,
+                deviation_kw=0.0,
+                current_slot_index=None,
+                cooldown_remaining_seconds=0,
+            )
+            return False
+
         current_slot_index = _find_current_slot_index(data)
         forecast_kw = self._current_slot_forecast(data, current_slot_index)
         actual_kw = float(getattr(data, "load_power_kw", 0.0) or 0.0)

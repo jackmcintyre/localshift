@@ -241,9 +241,7 @@ class ExcessSolarSignalsEngine:
 
         battery_charging = data.battery_power_kw < -0.1
         battery_near_full = data.soc > 80
-        solar_exceeds_load = (
-            data.load_power_available and data.solar_power_kw > data.load_power_kw + 0.5
-        )
+        solar_exceeds_load = data.solar_power_kw > data.load_power_kw + 0.5
 
         data.excess_solar_available = (
             solar_exceeds_load
