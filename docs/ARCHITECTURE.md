@@ -368,7 +368,15 @@ See [PLANNING_MODEL.md](PLANNING_MODEL.md) for optimizer constraint design.
 
 ### Stale price feed
 
-A feed can stop updating while its price entity stays available. The state reader judges each price by the `end_time` of the newest interval the feed has confirmed (`estimate` not true): more than 15 minutes behind the clock makes `prices_available` False, so the readiness gate falls back as for an unavailable price, and readiness names the price and since when. The price value plays no part, so a flat price never trips it. An entity without a usable `end_time` is not checked.
+A feed can stop updating while its price entity stays available. The state reader judges each price by the `end_time` of the newest interval the feed has confirmed (`estimate` not true): too far behind the clock makes `prices_available` False, so the readiness gate falls back as for an unavailable price, and readiness names the price and since when. The price value plays no part, so a flat price never trips it.
+
+The limit is 15 minutes, or the interval length plus 10 minutes where that is longer (40 minutes on a 30-minute site, where a price is final only near the end of its interval). The length comes from the `start_time` and `end_time` of the newest accepted interval. Until a feed has confirmed one price since start, estimates count too, so a site whose prices never lock is not held stale for good.
+
+Limits:
+
+- An entity without a usable, timezone-aware `end_time` is not checked, and one reading without it clears what was remembered. No known source does this.
+- Once a price has been confirmed, a source that publishes only estimates for longer than the limit is treated as stale.
+- The 30-minute behaviour comes from Amber's API spec, not from a live site.
 
 Two older signals stay and only report: the dispatcher warns and re-evaluates when the general price has not changed for its threshold, and entity health marks a price "stale" (degraded) after 10 minutes without an update. Neither stops a decision.
 

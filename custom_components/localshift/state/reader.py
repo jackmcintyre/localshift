@@ -186,6 +186,7 @@ class StateReader:
             if since is not None:
                 local = dt_util.as_local(since).strftime("%H:%M")
                 reasons.append(f"{name} since {local}")
+        self._price_freshness.log_changes()
         data.price_stale_reason = ", ".join(reasons) or None
         if reasons:
             data.prices_available = False

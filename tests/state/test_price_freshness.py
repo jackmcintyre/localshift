@@ -34,8 +34,10 @@ def clock():
         yield now
 
 
-def _state(end, estimate=False, value="0.10"):
-    attributes = {"estimate": estimate}
+def _state(end, estimate=False, value="0.10", start=None):
+    attributes = {} if estimate is None else {"estimate": estimate}
+    if start is not None:
+        attributes["start_time"] = start.isoformat()
     if end is not None:
         attributes["end_time"] = end.isoformat() if isinstance(end, datetime) else end
     return MagicMock(state=value, attributes=attributes)
@@ -47,7 +49,9 @@ def _boundary(now):
 
 
 def _read(freshness, state, entity="sensor.general"):
-    return freshness.stale_since("general price", entity, state)
+    since = freshness.stale_since("general price", entity, state)
+    freshness.log_changes()
+    return since
 
 
 def test_the_limit_is_fifteen_minutes(clock):
@@ -296,3 +300,141 @@ def test_ninety_minutes_on_a_frozen_price_ends_the_charge(clock, frozen):
 
     # Confirmed to minute 5, stale after 20, then the gate's two-minute hold.
     assert stopped == (23 if frozen else None)
+
+
+def _half_hour(now, lock):
+    """A 30-minute feed: an estimate until minute ``lock`` of its interval."""
+    start = now - timedelta(minutes=now.minute % 30, seconds=now.second)
+    return _state(start + 30 * MINUTE, now - start < lock * MINUTE, start=start)
+
+
+def _stale_minutes(clock, feed, minutes, freshness=None):
+    freshness = freshness or PriceFreshness()
+    stale = []
+    for minute in range(minutes):
+        clock[0] = now = START + minute * MINUTE
+        if _read(freshness, feed(now)) is not None:
+            stale.append(minute)
+    return stale
+
+
+@pytest.mark.parametrize("lock", [1, 25, 29, 31], ids=["early", "25", "29", "never"])
+def test_a_healthy_thirty_minute_feed_never_trips(clock, lock):
+    assert _stale_minutes(clock, lambda now: _half_hour(now, lock), 240) == []
+
+
+@pytest.mark.parametrize("lock", [25, 31], ids=["locking", "never"])
+def test_a_stuck_thirty_minute_feed_trips_after_forty_minutes(clock, lock):
+    frozen_at = START + 56 * MINUTE
+
+    def feed(now):
+        return _half_hour(min(now, frozen_at), lock)
+
+    # The newest accepted interval ends at minute 60.
+    assert _stale_minutes(clock, feed, 180)[0] == 101
+
+
+def test_a_five_minute_feed_keeps_fifteen_minutes(clock):
+    end = START + 5 * MINUTE
+
+    def feed(now):
+        return _state(
+            min(_boundary(now), end), start=min(_boundary(now), end) - 5 * MINUTE
+        )
+
+    assert _stale_minutes(clock, feed, 60)[0] == 21
+
+
+@pytest.mark.parametrize("start", [None, "after the end", "hours before"])
+def test_an_unmeasurable_interval_keeps_the_longer_length_seen(clock, start):
+    freshness = PriceFreshness()
+    end = START + 30 * MINUTE
+    _read(freshness, _state(end, start=START))
+    later = end + 5 * MINUTE
+    begin = {None: None, "after the end": later, "hours before": later - 600 * MINUTE}
+    _read(freshness, _state(later, start=begin[start]))
+
+    clock[0] = later + 40 * MINUTE
+    assert _read(freshness, _state(later)) is None
+    clock[0] += MINUTE
+    assert _read(freshness, _state(later)) == later
+
+
+def test_after_a_restart_a_held_price_delays_a_stuck_feed_by_one_interval(clock):
+    """A held push shows the next interval once, estimated, then reverts."""
+    freshness = PriceFreshness()
+    end = START + 5 * MINUTE
+    _read(freshness, _state(end, estimate=True))
+    clock[0] = end
+    _read(freshness, _state(end + 5 * MINUTE, estimate=True))
+
+    clock[0] = end + 5 * MINUTE + PRICE_STALE_AFTER
+    assert _read(freshness, _state(end, estimate=True)) is None
+    clock[0] += MINUTE
+    assert _read(freshness, _state(end, estimate=True)) == end + 5 * MINUTE
+
+
+def test_once_confirmed_estimates_no_longer_count(clock):
+    freshness = PriceFreshness()
+    end = START + 5 * MINUTE
+    _read(freshness, _state(end))
+    clock[0] = end + 16 * MINUTE
+
+    assert _read(freshness, _state(_boundary(clock[0]), estimate=True)) == end
+
+
+def test_a_reading_without_an_estimate_flag_is_confirmed(clock):
+    freshness = PriceFreshness()
+    _read(freshness, _state(START + 5 * MINUTE))
+    clock[0] = START + 30 * MINUTE
+
+    assert _read(freshness, _state(_boundary(clock[0]), estimate=None)) is None
+
+
+def test_an_older_end_does_not_take_the_newest_back(clock):
+    freshness = PriceFreshness()
+    newest = START + 10 * MINUTE
+    _read(freshness, _state(newest))
+    _read(freshness, _state(START + 5 * MINUTE))
+    clock[0] = newest + 15 * MINUTE
+
+    assert _read(freshness, _state(START + 5 * MINUTE)) is None
+
+
+def test_an_unavailable_reading_keeps_the_memory_and_recovery_clears_the_reason(clock):
+    states = {
+        e: _state(START + 5 * MINUTE) for e in ("sensor.general", "sensor.feed_in")
+    }
+    reader = _reader(states)
+    data = CoordinatorData()
+    reader.read_all_external_state(data)
+    good = dict(states)
+    for entity in states:
+        states[entity] = MagicMock(state="unavailable", attributes={})
+    reader.read_all_external_state(data)
+
+    clock[0] = START + 30 * MINUTE
+    states.update({e: _state(_boundary(clock[0]), estimate=True) for e in good})
+    reader.read_all_external_state(data)
+    assert data.price_stale_reason is not None
+
+    states.update({e: _state(_boundary(clock[0])) for e in good})
+    reader.read_all_external_state(data)
+    assert data.price_stale_reason is None
+    assert data.prices_available is True
+
+
+def test_both_prices_stale_together_log_one_line(clock, caplog):
+    states = {
+        e: _state(START + 5 * MINUTE) for e in ("sensor.general", "sensor.feed_in")
+    }
+    reader = _reader(states)
+    reader.read_all_external_state(CoordinatorData())
+    clock[0] = START + 30 * MINUTE
+
+    reader.read_all_external_state(CoordinatorData())
+    reader.read_all_external_state(CoordinatorData())
+
+    stale = [r.getMessage() for r in caplog.records if "stale" in r.getMessage()]
+    assert len(stale) == 1
+    assert "general price" in stale[0] and "feed-in price" in stale[0]
