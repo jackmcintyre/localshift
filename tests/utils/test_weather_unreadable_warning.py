@@ -15,6 +15,7 @@ import pytest
 from homeassistant.util import dt as dt_util
 
 from custom_components.localshift.const import (
+    CONF_TESLEMETRY_STORM_WATCH,
     CONF_WEATHER_ENTITY,
     DEFAULT_ENTITY_IDS,
 )
@@ -84,7 +85,7 @@ def test_a_weather_feed_down_for_six_hours_degrades_the_status(broken):
     assert feed.check(0) == "ok"
     assert feed.check(5.9) == "ok"
     assert feed.check(6) == "degraded"
-    assert "weather adjustment off" in feed.data.integration_status_message
+    assert "may be missing their weather adjustment" in feed.data.entity_warnings[0]
     assert feed.data.entity_errors == []
     assert feed.validator.should_allow_automation() is True
     assert feed.validator.should_allow_control_writes() is True
@@ -119,13 +120,54 @@ def test_changing_the_weather_entity_restarts_the_clock():
     feed.check(0)
     assert feed.check(7) == "degraded"
 
+    feed.configured = "weather.other"
     feed.monitor.reset_entity_tracking_on_options_change()
     assert feed.check(7.1) == "ok"
+    assert feed.check(13.2) == "degraded"
 
     feed.configured = ""
-    feed.check(8)
+    feed.check(14)
     feed.configured = WEATHER
-    assert feed.check(20) == "ok"
+    assert feed.check(26) == "ok"
+
+
+def test_a_check_before_the_reset_still_sees_the_change():
+    feed = Feed()
+    feed.weather = "unavailable"
+    feed.check(0)
+    assert feed.check(7) == "degraded"
+
+    feed.configured = "weather.other"
+    assert feed.check(7.1) == "ok"
+    feed.monitor.reset_entity_tracking_on_options_change()
+    assert feed.check(13.2) == "degraded"
+
+
+def test_an_unrelated_option_write_keeps_the_warning():
+    feed = Feed()
+    feed.weather = "unavailable"
+    feed.check(0)
+    assert feed.check(7) == "degraded"
+
+    feed.monitor.reset_entity_tracking_on_options_change()
+
+    assert feed.check(7.1) == "degraded"
+
+
+def test_only_the_weather_entity_warns_for_being_down():
+    feed = Feed()
+    key = CONF_TESLEMETRY_STORM_WATCH
+    source = EntityValidator(MagicMock(), lambda k: DEFAULT_ENTITY_IDS.get(k, ""))
+    feed.validator._entity_config[key] = source._entity_config[key]
+    feed.validator._entity_health[key] = source._entity_health[key]
+    states = feed.validator.hass.states.get
+    feed.validator.hass.states.get = lambda entity_id: (
+        states(entity_id) if entity_id == WEATHER else None
+    )
+
+    feed.check(0)
+    assert feed.check(12) == "ok"
+    assert feed.data.entity_warnings == []
 
 
 # What the warning is allowed to change: reporting fields only.
@@ -142,6 +184,12 @@ def test_the_warning_changes_nothing_but_the_reporting_fields():
     feed = Feed()
     feed.weather = "unavailable"
     reader = StateReader.__new__(StateReader)
+    feed.data.soc = 50.0
+    feed.data.soc_available = True
+    feed.data.prices_available = True
+    feed.data.operation_mode = "self_consumption"
+    feed.data.backup_reserve = 10
+    feed.data.forecast_ready = True
     feed.check(0)
     feed.check(5.9)
     ready_before = reader.check_automation_ready(feed.data)
@@ -154,4 +202,5 @@ def test_the_warning_changes_nothing_but_the_reporting_fields():
     changed = {name for name in after if after[name] != before[name]}
     assert "integration_status" in changed
     assert changed <= REPORTING_FIELDS
-    assert ready_after == ready_before
+    assert ready_before[0] is True
+    assert ready_after[0] is True

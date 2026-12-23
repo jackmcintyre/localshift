@@ -13,7 +13,7 @@ Displays the overall health status:
 | Status | Meaning |
 |--------|---------|
 | `ok` | All required entities are healthy and available |
-| `degraded` | Some optional entities are missing, but core functionality works |
+| `degraded` | A non-required input needs attention (see `warnings`), but core functionality works |
 | `error` | Required entities are missing; automation may not function correctly |
 
 **Attributes:**

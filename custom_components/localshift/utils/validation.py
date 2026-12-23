@@ -70,7 +70,9 @@ class EntityHealth:
     error_message: str = ""
     consecutive_failures: int = 0
     is_broken: bool = False  # Marked broken after FAILURE_THRESHOLD_ERROR failures
-    failing_since: datetime | None = None  # UTC, start of the current failing run
+    # UTC, start of the current failing run. Kept for external entities only:
+    # LocalShift's own entities do not maintain it.
+    failing_since: datetime | None = None
 
     @property
     def is_healthy(self) -> bool:
@@ -148,6 +150,8 @@ class EntityValidator:
             )
             self._entity_health[config_key] = health
 
+        if entity_id != health.entity_id:
+            health.failing_since = None
         health.entity_id = entity_id
 
         if not entity_id and health.category == EntityCategory.OPTIONAL:
@@ -718,7 +722,10 @@ class EntityValidator:
     ) -> str:
         """Format an error message for an entity health status."""
         if self._is_weather_down(health):
-            return f"{description}: unreadable for over 6 hours, weather adjustment off"
+            return (
+                f"{description}: unreadable for over 6 hours, load and solar "
+                "forecasts may be missing their weather adjustment"
+            )
 
         status_messages = {
             EntityStatus.MISSING: f"{description}: entity not found",
@@ -917,7 +924,9 @@ class EntityValidator:
             health.consecutive_failures = 0
             health.is_broken = False
             health.last_valid_time = None
-            health.failing_since = None
+            # Any option write lands here: only a new entity restarts its clock.
+            if new_entity_id != old_entity_id:
+                health.failing_since = None
 
             _LOGGER.info(
                 "Reset entity tracking for '%s': '%s' -> '%s'",
