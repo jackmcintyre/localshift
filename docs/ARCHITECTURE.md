@@ -369,7 +369,7 @@ See [PLANNING_MODEL.md](PLANNING_MODEL.md) for optimizer constraint design.
 ### Restarts and transitions
 
 - **One decision window.** A mode may be re-decided only while the plan is computed for an evaluation that holds the decision token. The window closes before the battery writes start, so a reoptimize that runs during a transition updates the plan and cannot change the mode.
-- **Startup grace.** For 30 seconds after a start nothing is commanded. The first evaluation after that re-decides from the inputs it has, even if the price has not moved, and only then commands. A charge already running is not treated as a new charge start by the price-boundary gap.
+- **Startup grace.** For 30 seconds after a start nothing is commanded. The first evaluation after that re-decides from the inputs it has, even if the price has not moved, and only then commands. A charge already running is not treated as a new charge start by the price-boundary gap. If inputs are still missing at grace end, a running charge is left alone until the first ready evaluation decides, or the readiness fallback ends it.
 - **Inferred modes.** The mode found on the hardware at grace end is health-checked against what LocalShift would have written for it, so a healthy grid charge is left alone.
 - **Grid-charging listener.** The saved switches apply from the start, before the switch entities load. While automation is on, the listener waits until the mode has been established: through the grace and the first evaluation after it, and, if inputs are still missing then, until the readiness confirm window (2 minutes) ends. With automation saved off, the saved manual pick applies at once.
 

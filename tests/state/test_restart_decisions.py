@@ -294,6 +294,68 @@ def test_not_ready_at_grace_end_keeps_a_token_for_the_restored_inputs():
     assert machine._commanded_mode == GRID
 
 
+def _restart_mid_charge_not_ready():
+    """Grace ends inside the price-boundary gap with the reserve not ready."""
+    machine, controller = _machine()
+    data = _charging_data()
+
+    async def verify(**kwargs):
+        return kwargs["expected_operation_mode"] == data.operation_mode
+
+    controller.verify_current_state = AsyncMock(side_effect=verify)
+    data.automation_ready = False
+    data.automation_ready_status["backup_reserve"] = False
+    _start_grace(machine, 200)
+    engine = FacadeEngine(SELF)
+    _evaluate(machine, data, engine, 205)
+    _evaluate(machine, data, engine, 275)
+    engine.plan_mode = GRID
+    return machine, controller, data, engine
+
+
+def _become_ready(data) -> None:
+    data.automation_ready = True
+    data.automation_ready_status["backup_reserve"] = True
+
+
+@pytest.mark.parametrize("gated_evaluations", [0, 1])
+def test_not_ready_at_grace_end_leaves_a_running_charge_alone(gated_evaluations):
+    machine, controller, data, engine = _restart_mid_charge_not_ready()
+    if gated_evaluations:
+        engine.plan_mode = SELF
+        data.general_price = 0.21  # a token spent on inputs that are not ready
+        _evaluate(machine, data, engine, 278)
+        engine.plan_mode = GRID
+
+    _become_ready(data)
+    _evaluate(machine, data, engine, 285)  # still in the gap
+    _evaluate(machine, data, engine, 345)
+
+    controller.set_self_consumption.assert_not_awaited()
+    assert machine._commanded_mode == GRID
+    assert data.active_mode == GRID
+
+
+def test_first_ready_evaluation_can_still_stop_the_charge():
+    machine, controller, data, engine = _restart_mid_charge_not_ready()
+    engine.plan_mode = SELF
+
+    _become_ready(data)
+    _evaluate(machine, data, engine, 285)
+
+    controller.set_self_consumption.assert_awaited_once()
+
+
+def test_never_ready_running_charge_ends_in_the_readiness_fallback():
+    machine, controller, data, engine = _restart_mid_charge_not_ready()
+    controller.set_self_consumption.assert_not_awaited()
+
+    _evaluate(machine, data, engine, 276 + READINESS_LOSS_CONFIRM_SECONDS)
+
+    controller.set_self_consumption.assert_awaited_once()
+    assert machine._commanded_mode == SELF
+
+
 # ---------------------------------------------------------------------------
 # #1307
 # ---------------------------------------------------------------------------

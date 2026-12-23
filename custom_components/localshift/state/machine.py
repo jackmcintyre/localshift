@@ -880,13 +880,21 @@ class StateMachine:
         if not data.automation_ready:
             _LOGGER.warning(
                 "Startup grace ended but automation not ready - missing: %s. "
-                "Staying in SELF_CONSUMPTION mode until inputs are valid.",
+                "No mode decision until inputs are valid.",
                 ", ".join(data.automation_ready_missing)
                 if data.automation_ready_missing
                 else "unknown",
             )
-            # Stay in SELF_CONSUMPTION mode - don't infer from potentially stale hardware state
-            self._commanded_mode = BatteryMode.SELF_CONSUMPTION
+            # Stay in SELF_CONSUMPTION mode - don't infer from potentially stale hardware
+            # state. A charge already running is the exception: calling it
+            # SELF_CONSUMPTION would let the health check stop it before any ready
+            # evaluation has decided (#1306). The fallback below still ends it.
+            hardware_mode = self.infer_current_hardware_mode(data)
+            self._commanded_mode = (
+                hardware_mode
+                if hardware_mode in _CHARGE_MODES
+                else BatteryMode.SELF_CONSUMPTION
+            )
             self._skip_next_debounce = True
             # Issue #1228: the per-tick readiness gate carries on from here. The
             # warning above is the outage's one warning, but nothing was sent to
@@ -895,10 +903,6 @@ class StateMachine:
             self._readiness_lost_since = now
             self._readiness_warned = True
             self._readiness_hardware_unverified = True
-            # Nothing was decided on usable inputs, and an outage that clears
-            # inside the confirm window invalidates nothing itself: leave the
-            # next evaluation its own decision.
-            self.invalidate_decision_fingerprint("startup grace ended, not ready")
             return True
 
         self._commanded_mode = self.infer_current_hardware_mode(data)
@@ -1112,6 +1116,13 @@ class StateMachine:
                 "Automation readiness restored inside the %ss confirm window",
                 READINESS_LOSS_CONFIRM_SECONDS,
             )
+            if self._readiness_hardware_unverified:
+                # Not ready at grace end, so nothing has been decided on usable
+                # inputs yet: this evaluation decides (#1306). A charge kept
+                # running since then is not a new start for the #1159 gap.
+                self.invalidate_decision_fingerprint("ready after startup grace")
+                if self._commanded_mode in _CHARGE_MODES:
+                    data.active_mode = self._commanded_mode
         self._reset_readiness_outage()
 
     def _reset_readiness_outage(self) -> None:
