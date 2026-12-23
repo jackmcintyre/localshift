@@ -155,7 +155,7 @@ Message: Returned to self consumption. Battery at XX%.
 #### Update Forecast Button
 ```
 Title: LocalShift: Forecast Update
-Message: Historical load cache cleared. Forecast will regenerate.
+Message: Forecast Update started. Battery at 55%.
 ```
 
 ---

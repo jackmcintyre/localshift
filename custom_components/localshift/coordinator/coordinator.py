@@ -82,6 +82,11 @@ LEARNING_SAVE_INTERVAL = timedelta(minutes=5)
 # every store its latest data, in no time, and the limit is never reached.
 FINAL_SAVE_STORE_TIMEOUT = 10.0
 
+# How long a button press waits for the load history (#1319). A normal read of
+# the statistics takes seconds; a minute allows for a slow or busy recorder
+# without leaving the press, and the plan it asked for, hanging on a stuck one.
+HISTORY_REREAD_TIMEOUT = 60.0
+
 # Solcast startup retry configuration
 SOLCAST_STARTUP_RETRY_DELAY = timedelta(seconds=30)
 SOLCAST_MAX_STARTUP_RETRIES = 3
@@ -1160,20 +1165,30 @@ class LocalShiftCoordinator:
 
         The old profile stays in place until the new one has loaded, so no plan
         is ever built without one. Returns False if the read failed or came
-        back too short.
+        back too short, or did not finish within HISTORY_REREAD_TIMEOUT.
         """
         if self._computation_engine is None:
             return False
         try:
-            loaded = await self._computation_engine.async_refresh_historical_load(
-                self.get_entity_id(CONF_TESLEMETRY_LOAD_POWER)
-            )
+            # A timeout cancels the wait and releases the fetcher's lock; the
+            # recorder's own thread runs on and its result is dropped.
+            async with asyncio.timeout(HISTORY_REREAD_TIMEOUT):
+                loaded = await self._computation_engine.async_refresh_historical_load(
+                    self.get_entity_id(CONF_TESLEMETRY_LOAD_POWER)
+                )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Load history re-read failed", exc_info=True)
             return False
         if not loaded:
             _LOGGER.warning("Load history re-read gave too little data")
         return loaded
+
+    @property
+    def has_load_history(self) -> bool:
+        """Whether a load profile has ever been read."""
+        return bool(
+            self._computation_engine and self._computation_engine._historical_load_cache
+        )
 
     async def _refresh_weather_forecast(self) -> None:
         """Refresh temperature forecast from weather entity."""

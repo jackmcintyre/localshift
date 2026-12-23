@@ -82,7 +82,7 @@ class LocalShiftButtonBase(ButtonEntity):
 
 
 class UpdateForecastButton(LocalShiftButtonBase):
-    """Force forecast update and clear historical load cache."""
+    """Re-read the load history and update the forecast."""
 
     def __init__(self, coordinator, entry):
         super().__init__(coordinator, entry, BUTTON_UPDATE_FORECAST)
@@ -98,7 +98,11 @@ class UpdateForecastButton(LocalShiftButtonBase):
         if not refreshed:
             raise HomeAssistantError(
                 "Forecast updated, but the load history could not be re-read. "
-                "Any earlier load profile is still in use."
+                + (
+                    "The earlier load profile is still in use."
+                    if self.coordinator.has_load_history
+                    else "There is no load profile yet, so the forecast uses live load."
+                )
             )
 
         if self.coordinator._notification_service is not None:

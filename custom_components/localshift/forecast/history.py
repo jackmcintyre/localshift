@@ -171,6 +171,9 @@ class HistoryFetcher:
         self._recent_load_1hr_samples: int = 0
         self._recent_load_1hr_last_error: str = ""
 
+    def _away_entity(self) -> str | None:
+        return get_away_entity_id(self.entry)
+
     async def async_get_historical_hourly_averages(
         self, entity_id: str
     ) -> tuple[dict[int, float], dict[int, int], str]:
@@ -190,8 +193,7 @@ class HistoryFetcher:
             if not (
                 self._historical_load_cache_date == dt_util.now().strftime("%Y-%m-%d")
                 and self._historical_load_cache
-                and self._historical_load_cache_away_entity
-                == get_away_entity_id(self.entry)
+                and self._historical_load_cache_away_entity == self._away_entity()
             ):
                 await self._async_load_history(entity_id)
             return (
@@ -216,7 +218,7 @@ class HistoryFetcher:
         """
         now = dt_util.now()
         today_str = now.strftime("%Y-%m-%d")
-        away = get_away_entity_id(self.entry)
+        away = self._away_entity()
 
         # Run blocking history fetch in thread pool using recorder's executor
         from homeassistant.components import recorder

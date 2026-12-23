@@ -6,11 +6,13 @@ solar forecasts, and demand window timing.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_platform
 
 from .bookings import async_register_services, async_unregister_services
 from .const import DOMAIN, PLATFORMS, SWITCH_SPIKE_DISCHARGE_ENABLED
@@ -20,6 +22,9 @@ from .switch import SWITCH_STATE_PREFIX
 _LOGGER = logging.getLogger(__name__)
 
 type LocalShiftConfigEntry = ConfigEntry[LocalShiftCoordinator]
+
+# How long a cancelled setup waits for its own cleanup to finish.
+CLEANUP_GRACE_SECONDS = 10.0
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -64,7 +69,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -
         async_register_services(hass)
     except BaseException:
         coordinator.stop_listening()
-        await _async_discard_partial_setup(hass, entry)
+        # Shielded, so that a second cancel (a shutdown on top of a setup
+        # timeout) does not cut the cleanup short. It is still waited for, so no
+        # reload starts beside it, but never for long.
+        cleanup = hass.async_create_task(
+            _async_discard_partial_setup(hass, entry),
+            "localshift_discard_partial_setup",
+        )
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            await asyncio.wait({cleanup}, timeout=CLEANUP_GRACE_SECONDS)
+            raise
         raise
 
     # Listen for options updates
@@ -79,11 +95,17 @@ async def _async_discard_partial_setup(
 ) -> None:
     """Remove what a failed setup left behind, so the next one can succeed.
 
-    A platform still registered would refuse to be set up again. Errors are
-    swallowed: most platforms were never loaded, and the caller re-raises the
-    failure that matters.
+    A platform still registered would refuse to be set up again. Only the
+    platforms this entry did register are unloaded: Home Assistant logs a
+    traceback for unloading any other. Errors are swallowed, as the caller
+    re-raises the failure that matters.
     """
-    for platform in PLATFORMS:
+    registered = [
+        platform.domain
+        for platform in entity_platform.async_get_platforms(hass, DOMAIN)
+        if platform.config_entry is entry
+    ]
+    for platform in registered:
         with contextlib.suppress(Exception):
             await hass.config_entries.async_forward_entry_unload(entry, platform)
     with contextlib.suppress(Exception):

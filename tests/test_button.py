@@ -325,14 +325,19 @@ async def test_update_forecast_evaluates_after_the_history_is_in(
     assert order == ["history", "evaluate"]
 
 
+@pytest.mark.parametrize(
+    ("has_history", "says"),
+    [(True, "earlier load profile is still in use"), (False, "no load profile yet")],
+)
 async def test_update_forecast_tells_the_user_when_the_history_read_failed(
-    mock_coordinator, mock_entry
+    mock_coordinator, mock_entry, has_history, says
 ):
+    mock_coordinator.has_load_history = has_history
     mock_coordinator.async_refresh_historical_cache.return_value = False
     notify = mock_coordinator._notification_service = MagicMock()
     notify.send_manual_action_notification = AsyncMock()
 
-    with pytest.raises(HomeAssistantError, match="could not be re-read"):
+    with pytest.raises(HomeAssistantError, match=f"could not be re-read. .*{says}"):
         await UpdateForecastButton(mock_coordinator, mock_entry).async_press()
 
     mock_coordinator.async_evaluate_state_machine.assert_awaited_once()
