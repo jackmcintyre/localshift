@@ -306,7 +306,9 @@ class TestForecastStatusSensor:
 
 class TestAutomationReadySensor:
     def test_update_ready(self):
-        sensor = _sensor(AutomationReadySensor, automation_ready=True)
+        sensor = _sensor(
+            AutomationReadySensor, automation_ready=True, plan_missing_since=None
+        )
         sensor._update_from_coordinator()
         assert sensor._attr_native_value == "ready"
 
@@ -321,6 +323,7 @@ class TestAutomationReadySensor:
             automation_ready=True,
             automation_ready_status={"check1": True},
             automation_ready_missing=[],
+            plan_missing_since=None,
             soc=80.0,
             operation_mode="auto",
             backup_reserve=20.0,

@@ -387,6 +387,12 @@ class CoordinatorData:
     # --- Startup ready state (Issue #349) ---
     # Tracks whether all required inputs are valid before making automation decisions
     automation_ready: bool = False  # True when all required inputs are valid
+    # Issue #1406: False when this cycle's optimizer produced no usable plan.
+    # compute_derived_values clears it and an admitted plan sets it again.
+    plan_made: bool = True
+    # Since when there has been no plan, once that counts as a missing input.
+    plan_missing_since: datetime | None = None
+
     automation_ready_status: dict[str, bool] = field(
         default_factory=dict
     )  # input_name -> is_valid

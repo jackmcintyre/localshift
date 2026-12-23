@@ -210,6 +210,7 @@ class Fixtures:
         data.solcast_today = [{"time": "2024-01-01T10:00:00"}] * 10
         data.solcast_tomorrow = [{"time": "2024-01-02T10:00:00"}] * 10
         data.automation_ready = True
+        data.plan_missing_since = None
         data.automation_ready_status = {"check1": True, "check2": True}
         data.automation_ready_missing = []
         data.soc = 75.0

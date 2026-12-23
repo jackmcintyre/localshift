@@ -643,17 +643,10 @@ _DEADLINE = 30 + 2 * READINESS_LOSS_CONFIRM_SECONDS
 _WINDOW = {"demand_window_start": "03:05:00", "demand_window_end": "04:00:00"}
 
 
-class RaisingEngine:
-    def compute_derived_values(self, data: CoordinatorData) -> None:
-        raise RuntimeError("plan computation failed")
-
-
-def test_listener_returns_at_its_deadline_when_every_evaluation_raises():
+def test_listener_returns_at_its_deadline_when_no_evaluation_runs():
+    """A raising cycle reaches the gate since #1406; a hung one never does."""
     machine, _ = _machine()
     _start_grace(machine)
-    for offset in (10, 60, 120):
-        with pytest.raises(RuntimeError):
-            _evaluate(machine, _charging_data(), RaisingEngine(), offset)
 
     assert _listener_turn_offs(machine, _DEADLINE - 1) == 0
     assert machine.startup_grace_until is not None

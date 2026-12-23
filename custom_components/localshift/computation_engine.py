@@ -724,6 +724,7 @@ class ComputationEngine:
         by dependency — later steps can reference earlier results.
         """
         ctx = self._build_step_context()
+        data.plan_made = False  # until the optimizer admits one (#1406)
 
         self._reset_daily_precharge_latch(data, ctx.today)
 

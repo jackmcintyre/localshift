@@ -374,6 +374,17 @@ See [PLANNING_MODEL.md](PLANNING_MODEL.md) for optimizer constraint design.
 - **Inferred modes.** The mode found on the hardware at grace end is health-checked against what LocalShift would have written for it, so a healthy grid charge is left alone.
 - **Grid-charging listener.** The saved switches apply from the start, before the switch entities load. While automation is on and the mode is not yet established, the listener may leave grid charging on, but never inside the demand window (the configured window, or the provider's flag once a plan has read it), never once the readiness fallback is due, and for at most 4.5 minutes from start. An "on" it ignores is checked again every minute. With automation saved off, the saved manual pick applies at once.
 
+### No optimizer plan
+
+A cycle has no plan when the optimizer builds no slots, cannot use the SOC, raises, or the safety gate blocks its result; so does a cycle in which computing derived values raises (logged once per outage, and nothing but the readiness gate acts on it). A frozen decision with a healthy plan is not one.
+
+Having no plan is a missing input of the readiness gate once it has lasted 10 minutes (`PLAN_MISSING_LIMIT_MINUTES`), and at once for a grid or boost charge inside the demand window. The gate then writes SELF_CONSUMPTION through the same fallback as other readiness outages, without its two-minute hold, and resumes after plans have been back for 60 seconds. Automation readiness reads "not ready" with the time the plan was lost.
+
+- With the Demand Window Block switch off there is no window arm: only the 10-minute limit applies.
+- With Demand Window From Amber on and derived values raising, the window is judged from the configured times and the last flag read.
+- If the write is blocked by the control entities or fails, it is retried (5, 10, 20, then every 30 minutes) and a "Transition Failed" notification is sent once when this is inside the demand window.
+- Manual picks, automation off and dry run are untouched (dry run writes nothing).
+
 ## Decision Telemetry
 
 Each mode decision is recorded with the conditions at the time and its measured

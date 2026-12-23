@@ -651,10 +651,10 @@ class TestTokenWindowIntegrity:
             def compute_derived_values(self, data):
                 raise RuntimeError("post-facade step blew up")
 
-        with pytest.raises(RuntimeError):
-            asyncio.run(
-                state_machine.evaluate_state_machine(coordinator_data, _Exploding())
-            )
+        # Caught since #1406, so the readiness gate still gets the evaluation.
+        asyncio.run(
+            state_machine.evaluate_state_machine(coordinator_data, _Exploding())
+        )
 
         assert coordinator_data.mode_decision_allowed is False
         assert coordinator_data.mode_backstop_allowed is False
