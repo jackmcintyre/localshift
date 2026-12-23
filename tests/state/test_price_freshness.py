@@ -438,3 +438,17 @@ def test_both_prices_stale_together_log_one_line(clock, caplog):
     stale = [r.getMessage() for r in caplog.records if "stale" in r.getMessage()]
     assert len(stale) == 1
     assert "general price" in stale[0] and "feed-in price" in stale[0]
+
+
+@pytest.mark.parametrize(("first", "then", "limit"), [(30, 5, 15), (5, 30, 40)])
+def test_the_limit_follows_a_changed_interval_length(clock, first, then, limit):
+    freshness = PriceFreshness()
+    end = START + first * MINUTE
+    _read(freshness, _state(end, start=START))
+    newer = end + then * MINUTE
+    _read(freshness, _state(newer, start=end))
+
+    clock[0] = newer + limit * MINUTE
+    assert _read(freshness, _state(newer)) is None
+    clock[0] += MINUTE
+    assert _read(freshness, _state(newer)) == newer
