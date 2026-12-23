@@ -21,6 +21,7 @@ from ..const import (
     CONF_PRICING_GENERAL_FORECAST,
     CONF_SOLCAST_FORECAST_TODAY,
     CONF_SOLCAST_FORECAST_TOMORROW,
+    CONF_WEATHER_ENTITY,
 )
 from .entity_configs import (
     CONTROL_ENTITY_KEYS,
@@ -33,6 +34,9 @@ from .entity_configs import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# #1408: a weather feed drop shorter than this stays quiet.
+WEATHER_UNREADABLE_WARNING_AFTER = timedelta(hours=6)
 
 
 class EntityStatus(Enum):
@@ -66,6 +70,7 @@ class EntityHealth:
     error_message: str = ""
     consecutive_failures: int = 0
     is_broken: bool = False  # Marked broken after FAILURE_THRESHOLD_ERROR failures
+    failing_since: datetime | None = None  # UTC, start of the current failing run
 
     @property
     def is_healthy(self) -> bool:
@@ -150,6 +155,7 @@ class EntityValidator:
             health.error_message = ""
             health.consecutive_failures = 0
             health.is_broken = False
+            health.failing_since = None
             return health
 
         state = self.hass.states.get(entity_id)
@@ -173,6 +179,7 @@ class EntityValidator:
                 health, config_key, EntityStatus.INVALID_VALUE, validation.error_message
             )
 
+        health.failing_since = None
         staleness_result = self._check_entity_staleness(entity_id, config_key, state)
         if staleness_result:
             health.status = EntityStatus.STALE
@@ -270,6 +277,8 @@ class EntityValidator:
         health.status = status
         health.error_message = error_message
         health.consecutive_failures += 1
+        # UTC, so a daylight-saving change does not stretch or shrink the run.
+        health.failing_since = health.failing_since or dt_util.utcnow()
         self._check_failure_thresholds(health, config_key)
         return health
 
@@ -708,6 +717,9 @@ class EntityValidator:
         self, health: EntityHealth, description: str
     ) -> str:
         """Format an error message for an entity health status."""
+        if self._is_weather_down(health):
+            return f"{description}: unreadable for over 6 hours, weather adjustment off"
+
         status_messages = {
             EntityStatus.MISSING: f"{description}: entity not found",
             EntityStatus.UNAVAILABLE: f"{description}: unavailable",
@@ -719,12 +731,24 @@ class EntityValidator:
             health.status, f"{description}: {health.error_message}"
         )
 
+    def _is_weather_down(self, health: EntityHealth) -> bool:
+        """Return True when the configured weather entity has stayed unreadable."""
+        return (
+            health.config_key == CONF_WEATHER_ENTITY
+            and health.failing_since is not None
+            and dt_util.utcnow() - health.failing_since
+            >= WEATHER_UNREADABLE_WARNING_AFTER
+        )
+
     def _categorize_health_severity(self, health: EntityHealth) -> tuple[bool, bool]:
         """Categorize health issue severity.
 
         Returns:
             Tuple of (is_error, is_warning).
         """
+        if self._is_weather_down(health):
+            return (False, True)
+
         if health.category != EntityCategory.REQUIRED:
             return (False, health.category == EntityCategory.RECOMMENDED)
 
@@ -893,6 +917,7 @@ class EntityValidator:
             health.consecutive_failures = 0
             health.is_broken = False
             health.last_valid_time = None
+            health.failing_since = None
 
             _LOGGER.info(
                 "Reset entity tracking for '%s': '%s' -> '%s'",

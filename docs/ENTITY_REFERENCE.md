@@ -676,7 +676,7 @@ Added in Issue #94 to provide a simple status indicator for dashboards.
 | Status | Meaning |
 |--------|---------|
 | `ok` | All required entities are available |
-| `degraded` | Some optional entities unavailable |
+| `degraded` | A non-required input needs attention (see `warnings`) |
 | `error` | Required entities are missing, unavailable, `unknown` or hold an invalid value |
 
 **Example Data:**
@@ -694,6 +694,12 @@ Attributes:
   synthetic_slot_degraded: false
   synthetic_slot_health: {rate: 0.0, degraded: false, sample_count: 12, consecutive_above: 0, consecutive_below: 12, last_sample_at: 2026-02-26T09:08:10+11:00}
 ```
+
+**Weather feed (Issue #1408):** when a configured weather entity has been
+missing, `unavailable` or `unknown` for 6 hours in a row, the status is
+`degraded` and the message says the weather adjustment is off. Any readable
+value clears it. The 6 hours start again when Home Assistant restarts or the
+integration reloads. It never holds automation.
 
 **Synthetic slot-0 rate (Issue #956):** `engine/slot_schedule.py` prices slot 0
 ("now") synthetically whenever no entry from the configured
