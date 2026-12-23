@@ -677,7 +677,7 @@ Added in Issue #94 to provide a simple status indicator for dashboards.
 |--------|---------|
 | `ok` | All required entities are available |
 | `degraded` | Some optional entities unavailable |
-| `error` | Required entities are unavailable |
+| `error` | Required entities are missing, unavailable, `unknown` or hold an invalid value |
 
 **Example Data:**
 ```

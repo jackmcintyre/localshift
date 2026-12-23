@@ -32,6 +32,7 @@ from ..const import (
     CONF_SOLCAST_FORECAST_TOMORROW,
     CONF_TESLEMETRY_BATTERY_POWER,
     CONF_TESLEMETRY_LOAD_POWER,
+    CONF_WEATHER_ENTITY,
     DEFAULT_BATTERY_TARGET,
     DEFAULT_DEMAND_WINDOW_END,
     SWITCH_DEFAULTS,
@@ -175,6 +176,11 @@ class LocalShiftCoordinator:
             if key in self.entry.data:
                 return self.entry.data[key]
             return ""
+
+        # #1316: the weather entity the reader uses, so health checks watch it.
+        # No default: with none configured nothing is read, so nothing is watched.
+        if key == CONF_WEATHER_ENTITY:
+            return self.entry.options.get(key) or self.entry.data.get(key) or ""
 
         if key in self.entry.data:
             return self.entry.data[key]
