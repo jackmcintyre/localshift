@@ -50,6 +50,7 @@ from ..pricing import (
 from ..pricing.provider import AmberProvider, missing_price_log_level
 from ..pricing.types import ForecastSlot
 from ..utils.validation import EntityValidator
+from .price_freshness import PriceFreshness
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -97,6 +98,7 @@ class StateReader:
         # Issue #1205: True while HA is still starting and price entities may
         # not exist yet; missing-price warnings drop to DEBUG until it ends.
         self._startup_grace_active = startup_grace_active
+        self._price_freshness = PriceFreshness()
         if pricing_provider is not None:
             pricing_provider.startup_grace_active = startup_grace_active
 
@@ -164,6 +166,29 @@ class StateReader:
         if state is None:
             return default
         return state.attributes.get(attr, default)
+
+    def _apply_price_freshness(
+        self,
+        data: CoordinatorData,
+        general_price_entity: str,
+        feed_in_price_entity: str,
+    ) -> None:
+        """Count a price whose feed has stopped updating as unavailable (#1405)."""
+        reasons = []
+        for name, entity_id in (
+            ("general price", general_price_entity),
+            ("feed-in price", feed_in_price_entity),
+        ):
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in ("unknown", "unavailable"):
+                continue  # already counted as unavailable
+            since = self._price_freshness.stale_since(name, entity_id, state)
+            if since is not None:
+                local = dt_util.as_local(since).strftime("%H:%M")
+                reasons.append(f"{name} since {local}")
+        data.price_stale_reason = ", ".join(reasons) or None
+        if reasons:
+            data.prices_available = False
 
     def _read_shadow_prices(self) -> dict[str, Any]:
         """Read alternate price source for comparison mode.
@@ -762,6 +787,9 @@ class StateReader:
         else:
             data.feed_in_price = feed_in_price_raw
 
+        # Issue #1405: a feed that has stopped updating is no better than none.
+        self._apply_price_freshness(data, general_price_entity, feed_in_price_entity)
+
         if data.prices_available:
             _LOGGER.debug(
                 "Price entities available: buy=$%.3f/kWh, sell=$%.3f/kWh",
@@ -1001,7 +1029,10 @@ class StateReader:
         prices_valid = data.prices_available
         status["prices_available"] = prices_valid
         if not prices_valid:
-            missing.append("Price entities unavailable")
+            stale = data.price_stale_reason
+            missing.append(
+                f"Price feed stale: {stale}" if stale else "Price entities unavailable"
+            )
 
         # 3. Operation mode must be populated (not empty string)
         # Empty string indicates Teslemetry hasn't provided data yet

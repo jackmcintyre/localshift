@@ -366,6 +366,12 @@ The state machine evaluates desired operating mode based on:
 
 See [PLANNING_MODEL.md](PLANNING_MODEL.md) for optimizer constraint design.
 
+### Stale price feed
+
+A feed can stop updating while its price entity stays available. The state reader judges each price by the `end_time` of the newest interval the feed has confirmed (`estimate` not true): more than 15 minutes behind the clock makes `prices_available` False, so the readiness gate falls back as for an unavailable price, and readiness names the price and since when. The price value plays no part, so a flat price never trips it. An entity without a usable `end_time` is not checked.
+
+Two older signals stay and only report: the dispatcher warns and re-evaluates when the general price has not changed for its threshold, and entity health marks a price "stale" (degraded) after 10 minutes without an update. Neither stops a decision.
+
 ## Decision Telemetry
 
 Each mode decision is recorded with the conditions at the time and its measured
