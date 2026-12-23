@@ -731,6 +731,7 @@ class EntityValidator:
         if health.status in (
             EntityStatus.MISSING,
             EntityStatus.UNAVAILABLE,
+            EntityStatus.UNKNOWN,
             EntityStatus.INVALID_VALUE,
         ):
             return (True, False)
