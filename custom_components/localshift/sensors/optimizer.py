@@ -107,13 +107,14 @@ class OptimizerSummarySensor(LocalShiftSensorBase):
     _attr_unique_id = "localshift_optimizer_summary"
     _attr_name = "Optimizer Summary"
     _attr_icon = "mdi:chart-box-outline"
-    # Issue #1283: config_options is the bulk of the payload and only repeats
-    # the settings; the other three are per-solve bookkeeping. The plan and
-    # decision telemetry (tesla_hold_*, boost_solar_only, slot0_price and so on)
-    # stays recorded: its history is what explains a past decision.
+    # Issue #1283: config_options is the largest single attribute (about a
+    # quarter of the payload) and only repeats the settings; cycle_id and
+    # solve_time_seconds are per-solve bookkeeping. computed_at stays recorded:
+    # it is the only history of a stalled solve. So does the plan and decision
+    # telemetry (tesla_hold_*, boost_solar_only, slot0_price and so on), whose
+    # history is what explains a past decision.
     _unrecorded_attributes = frozenset({
         "config_options",
-        "computed_at",
         "cycle_id",
         "solve_time_seconds",
     })

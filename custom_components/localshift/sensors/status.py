@@ -367,7 +367,8 @@ class LearningDecisionHistorySensor(LocalShiftSensorBase):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     # Issue #1317: twenty records are over HA's 16,384-byte limit, so the
     # recorder stored no attributes and warned on every write. They stay on the
-    # live state; the decision outcome store is their durable copy.
+    # live state. The decision outcome store keeps the last 500 decisions, and
+    # the reset button clears it.
     _unrecorded_attributes = frozenset({"decisions"})
 
     def _update_from_coordinator(self) -> None:

@@ -74,7 +74,6 @@ EXPECTED_UNRECORDED = {
     }),
     OptimizerSummarySensor: frozenset({
         "config_options",
-        "computed_at",
         "cycle_id",
         "solve_time_seconds",
     }),
@@ -132,6 +131,7 @@ EXPECTED_RECORDED = {
         "enabled",
         "success",
         "error_message",
+        "computed_at",
         "parity_completeness_pct",
         "parity_defaulted_fields",
         "alignment_valid",
@@ -382,6 +382,10 @@ class TestRecorderExclusions:
 
     def test_the_recorder_stores_only_the_recorded_set(self, cls):
         attrs = _sensor(cls, _captured_data()).extra_state_attributes
+        # Lists are cut short so the payload is under the limit: over it HA
+        # stores ``{}`` whatever is excluded, and the case could not fail.
+        attrs = {k: v[:3] if isinstance(v, list) else v for k, v in attrs.items()}
+        assert recorded_payload_bytes(attrs, frozenset()) < MAX_STATE_ATTRS_BYTES
         assert set(stored_by_recorder(cls, attrs)) == EXPECTED_RECORDED[cls]
 
 

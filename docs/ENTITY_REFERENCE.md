@@ -1102,7 +1102,7 @@ Attributes:
   - `spike_floor`, `median_buy` - 4x the horizon's median buy price, and that median
   - `skip_debounce` - true when `exporting` is true and Amber has confirmed the sell price (`slot0_price.sell_estimate` false). The export start then skips the 2-minute export debounce. An estimate, or a price with no confirmation flag, never sets it
 
-`config_options`, `computed_at`, `cycle_id` and `solve_time_seconds` are not recorded to history (`_unrecorded_attributes`); the rest are.
+`config_options`, `cycle_id` and `solve_time_seconds` are not recorded to history (`_unrecorded_attributes`); the rest are.
 
 **Icon:** Dynamic (mdi:check-circle-outline for success, mdi:alert-circle-outline for failed, mdi:minus-circle-outline for disabled)
 
