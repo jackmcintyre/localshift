@@ -178,6 +178,9 @@ class ForecastPricesSensor(LocalShiftSensorBase):
     _attr_name = "Forecast Prices"
     _attr_icon = "mdi:currency-usd"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    # Issue #1283: the two per-slot price lists are rewritten with every new
+    # plan and nothing reads them from history. The thresholds stay recorded.
+    _unrecorded_attributes = frozenset({"buy_prices", "sell_prices"})
 
     def _update_from_coordinator(self) -> None:
         self._attr_native_value = round(self.coordinator.data.effective_cheap_price, 4)
@@ -280,6 +283,9 @@ class ForecastDiagnosticsSensor(LocalShiftSensorBase):
     # them from history; live values are unchanged. The small, slow-moving
     # status attributes (sources, profile type, flags, entity ids, last error)
     # stay recorded.
+    # weather_temperature_forecast stays recorded too (#1414): its history is
+    # the only record of the temperature forecast as it was issued, which the
+    # forecast studies need.
     _unrecorded_attributes = frozenset({
         # Profile tables and collections
         "forecast_consumption_source_counts",
@@ -290,7 +296,6 @@ class ForecastDiagnosticsSensor(LocalShiftSensorBase):
         "weekend_sample_counts",
         "weekday_hourly_profile_kw",
         "weekend_hourly_profile_kw",
-        "weather_temperature_forecast",
         "load_forecast_slots_sample",
         # Per-tick readings and debug values
         "recent_load_1hr_kw",

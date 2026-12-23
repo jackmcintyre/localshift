@@ -34,7 +34,14 @@ class OptimizerPlanDetailedSensor(LocalShiftSensorBase):
     _attr_name = "Optimizer Plan Detailed"
     _attr_icon = "mdi:format-list-bulleted"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _unrecorded_attributes = frozenset({"decisions"})
+    # Issue #1283: computed_at and solar_confidence_avg move on every solve and
+    # made each write a new attribute row. The state row's own timestamp says
+    # when; the optimizer summary still records solar_confidence_avg.
+    _unrecorded_attributes = frozenset({
+        "decisions",
+        "computed_at",
+        "solar_confidence_avg",
+    })
 
     def _update_from_coordinator(self) -> None:
         summary = self.coordinator.data.optimizer_summary or {}
@@ -100,6 +107,16 @@ class OptimizerSummarySensor(LocalShiftSensorBase):
     _attr_unique_id = "localshift_optimizer_summary"
     _attr_name = "Optimizer Summary"
     _attr_icon = "mdi:chart-box-outline"
+    # Issue #1283: config_options is the bulk of the payload and only repeats
+    # the settings; the other three are per-solve bookkeeping. The plan and
+    # decision telemetry (tesla_hold_*, boost_solar_only, slot0_price and so on)
+    # stays recorded: its history is what explains a past decision.
+    _unrecorded_attributes = frozenset({
+        "config_options",
+        "computed_at",
+        "cycle_id",
+        "solve_time_seconds",
+    })
 
     def _update_from_coordinator(self) -> None:
         summary = self.coordinator.data.optimizer_summary or {}

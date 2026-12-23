@@ -365,6 +365,10 @@ class LearningDecisionHistorySensor(LocalShiftSensorBase):
     _attr_name = "Learning Decision History"
     _attr_icon = "mdi:history"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # Issue #1317: twenty records are over HA's 16,384-byte limit, so the
+    # recorder stored no attributes and warned on every write. They stay on the
+    # live state; the decision outcome store is their durable copy.
+    _unrecorded_attributes = frozenset({"decisions"})
 
     def _update_from_coordinator(self) -> None:
         self._attr_native_value = len(self.coordinator.data.recent_decision_log)
