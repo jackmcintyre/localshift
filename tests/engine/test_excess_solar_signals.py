@@ -363,7 +363,7 @@ class TestRealSimulator:
         assert entry_soc >= 99.9
 
 
-# --- #1390: the demand window answers REDUCE_LOAD only when the plan falls short ---
+# --- #1390: the demand window answers REDUCE_LOAD only when the estimate falls short ---
 
 EVENING = datetime(2026, 12, 10, 19, 0, tzinfo=dt_util.DEFAULT_TIME_ZONE)
 """Three hours before the window's end at 22:00 (mock_entry)."""
@@ -438,7 +438,7 @@ class TestDemandWindowSignal:
         assert data.load_shift_signal == "HOLD"
         assert (
             data.load_shift_reason
-            == "Demand window active - the plan covers the window"
+            == "Demand window active - enough battery for the window at the recent load"
         )
         assert data.load_shift_window_spare_kwh == pytest.approx(4.6, abs=0.1)
         assert data.load_shift_reduce_latched_until is None
@@ -469,6 +469,8 @@ class TestDemandWindowSignal:
             window(data=data, soc=30.0, now=EVENING + timedelta(minutes=minutes))
             assert data.load_shift_signal == "HOLD"
             assert "confirming" in data.load_shift_reason
+            # #1410: the window answer is the signal's estimate, not the plan's.
+            assert "plan" not in data.load_shift_reason
             assert data.load_shift_reduce_latched_until is None
 
         window(
@@ -479,6 +481,7 @@ class TestDemandWindowSignal:
 
         assert data.load_shift_signal == "REDUCE_LOAD"
         assert data.load_shift_reduce_latched_until == WINDOW_END
+        assert "plan" not in data.load_shift_reason
 
     def test_a_covered_cycle_restarts_the_confirmation(self, window):
         data = CoordinatorData()
@@ -511,6 +514,7 @@ class TestDemandWindowSignal:
         data = window(soc=80.0, load_shift_reduce_latched_until=WINDOW_END)
 
         assert data.load_shift_signal == "REDUCE_LOAD"
+        assert "estimate fell short" in data.load_shift_reason
         assert data.load_shift_recommended_duration_minutes == 180
         assert data.load_shift_window_spare_kwh > 1.0
 
