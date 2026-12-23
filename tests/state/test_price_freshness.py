@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -12,6 +13,7 @@ import pytest
 from custom_components.localshift.const import (
     CONF_PRICING_FEED_IN_PRICE,
     CONF_PRICING_GENERAL_PRICE,
+    BatteryMode,
 )
 from custom_components.localshift.coordinator.data import CoordinatorData
 from custom_components.localshift.state.price_freshness import (
@@ -19,6 +21,7 @@ from custom_components.localshift.state.price_freshness import (
     PriceFreshness,
 )
 from custom_components.localshift.state.reader import StateReader
+from tests.state.test_readiness_fallback import _Rig
 
 START = datetime(2026, 6, 10, 2, 0, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
@@ -250,3 +253,46 @@ def test_a_reload_starts_clean(clock):
     _reader(states).read_all_external_state(data)
 
     assert data.price_stale_reason is None
+
+
+@pytest.mark.parametrize("frozen", [True, False])
+def test_ninety_minutes_on_a_frozen_price_ends_the_charge(clock, frozen):
+    """No events: only the regular evaluation reads the price."""
+    states = {
+        e: _state(START + 5 * MINUTE) for e in ("sensor.general", "sensor.feed_in")
+    }
+    reader = _reader(states)
+    rig = _Rig()
+    rig.machine._commanded_mode = BatteryMode.GRID_CHARGING
+    rig.engine.plan_mode = BatteryMode.GRID_CHARGING
+    rig.now = START
+    stopped = None
+    for minute in range(90):
+        now = clock[0] = START + minute * MINUTE
+        if not frozen:
+            for entity in states:
+                states[entity] = _state(_boundary(now))
+
+        def read(now_data=rig.data):
+            reader.read_all_external_state(now_data)
+            now_data.soc, now_data.soc_available = 50.0, True
+            now_data.operation_mode, now_data.backup_reserve = "backup", 80
+            now_data.forecast_ready, now_data.forecast_status = True, "ready"
+
+        rig.now = now
+        with patch(
+            "custom_components.localshift.state.machine.dt_util.now", return_value=now
+        ):
+            asyncio.run(
+                rig.machine.evaluate_state_machine(
+                    rig.data,
+                    rig.engine,
+                    read_state_func=read,
+                    check_automation_ready_func=reader.check_automation_ready,
+                )
+            )
+        if stopped is None and rig.controller.set_self_consumption.await_count:
+            stopped = minute
+
+    # Confirmed to minute 5, stale after 20, then the gate's two-minute hold.
+    assert stopped == (23 if frozen else None)
