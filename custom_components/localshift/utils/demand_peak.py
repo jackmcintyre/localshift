@@ -29,6 +29,9 @@ CADENCE_KWH = 0.01
 CADENCE_SAMPLES = 24
 CADENCE_MIN_SAMPLES = 3
 DELAY_STEP = 30
+# The most a watched meter's first step after a silence may be and still be read
+# as a load just begun: wrong by at most this much (1 kW for one half-hour).
+SUDDEN_KWH = 0.5
 # 100 A on three phases at 253 V is 76 kW: a faster rise is the meter, not the house.
 MAX_PLAUSIBLE_KW = 80
 
@@ -53,7 +56,7 @@ class _State:
     readings: list = field(default_factory=list)  # [report time, kWh, segment]
     slots: list = field(default_factory=list)  # [start, votes on, votes off]
     peak: list = field(default_factory=list)  # [kWh, start]
-    drop: list = field(default_factory=list)  # [kWh before, after] a fall
+    drop: list = field(default_factory=list)  # [kWh before, after, when] a fall
     gaps: list = field(default_factory=list)
     incomplete: list = field(default_factory=list)
     quiet: list = field(default_factory=list)
@@ -152,14 +155,26 @@ class DemandPeakTracker:
                 self._stale_since = self._stale_since or stamp
                 if stamp - self._stale_since < MAX_GAP:
                     return False
-            if reset:
+            # A fall long past is a counter that restarted, not a passing fault.
+            if reset or (s.drop and stamp - s.drop[2] > GIVE_UP):
                 s.drop = []
-            if reset or self._is_fault(previous_kwh, kwh, silence):
+            if reset or self._is_fault(previous_kwh, kwh, stamp, silence):
                 # No energy is ever measured across two segments.
                 segment += 1
                 s.last_change = 0.0
             else:
                 kwh = max(kwh, previous_kwh)
+                if (
+                    silence > MAX_GAP
+                    and SMALL_KWH < kwh - previous_kwh <= SUDDEN_KWH
+                    and len(s.gaps) >= CADENCE_MIN_SAMPLES  # reports each change
+                    and s.watching_since <= previous_stamp + BLIND
+                    and stamp - s.last_seen <= BLIND
+                ):
+                    # Watched and unchanged, then a first small step: read it as
+                    # if the meter had repeated itself one report earlier.
+                    silence = max(2 * self.meter_delay, BLIND)
+                    s.readings.append([stamp - silence, previous_kwh, segment])
                 self._note_cadence(stamp, kwh - previous_kwh)
                 self._note_late_energy(silence, kwh - previous_kwh)
         self._stale_since = 0.0
@@ -168,11 +183,14 @@ class DemandPeakTracker:
         s.readings.append([stamp, kwh, segment])
         return True
 
-    def _is_fault(self, before: float, after: float, silence: float) -> bool:
+    def _is_fault(
+        self, before: float, after: float, stamp: float, silence: float
+    ) -> bool:
         """True when this step is the meter going wrong, not energy imported."""
         drop, step = self._s.drop, after - before
         if step < -CADENCE_KWH:
-            self._s.drop = [max(drop[0], before) if drop else before, after]
+            high = max(drop[0], before) if drop else before
+            self._s.drop = [high, after, stamp]
             return True
         recovered = False
         if drop and after >= drop[0] - CADENCE_KWH:

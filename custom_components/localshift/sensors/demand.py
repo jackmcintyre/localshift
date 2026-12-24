@@ -173,7 +173,7 @@ class DemandPeakSensor(LocalShiftSensorBase):
 
     def _publish(self) -> None:
         tracker = self._tracker
-        if tracker is None:
+        if self._meter is None or tracker is None:
             self._attr_native_value = None
             self._attributes = {"meter_entity": self._meter}
             return

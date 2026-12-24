@@ -103,7 +103,7 @@ class House:
     def state(self, entity):
         return self.hass.states.get(entity.entity_id)
 
-    def run(self, entity, until="19:00", **attributes_after):
+    def run(self, entity, until="19:00"):
         hour, minute = map(int, until.split(":"))
         end = self.clock.replace(hour=hour, minute=minute)
         while self.clock < end:
@@ -262,6 +262,47 @@ async def test_the_record_is_saved_while_running(house, tmp_path, monkeypatch):
 
     saved = json.loads((tmp_path / STORE).read_text())["data"]
     assert saved["tracker"]["peak"][0] == pytest.approx(1.5, abs=0.05)
+
+
+async def test_a_cleared_meter_leaves_only_its_attribute_after_a_restart(
+    house, tmp_path
+):
+    """A save still pending when the meter is cleared holds no meter."""
+    entity = await house.sensor()
+    house.run(entity)
+    del house.entry.options[CONF_GRID_IMPORT_METER]
+    entity._handle_tick(house.now())
+    record = entity._record()
+    assert record == {"meter": None, "tracker": None}
+    await house.unload()
+    (tmp_path / ".storage").mkdir(exist_ok=True)
+    (tmp_path / STORE).write_text(
+        json.dumps({"version": 1, "key": "k", "data": record})
+    )
+
+    again = await house.sensor()
+    assert again.extra_state_attributes == {"meter_entity": None}
+
+
+async def test_the_configured_window_ends_the_count(house):
+    house.entry.options[CONF_DEMAND_WINDOW_END] = "17:00:00"
+    house.report()
+    entity = await house.sensor()
+    house.run(entity)
+    # the house imports on to 17:40, but only 16:30 is inside the window
+    assert entity.extra_state_attributes["half_hour_start"].startswith(
+        "2026-06-10T16:30"
+    )
+
+
+async def test_an_unavailable_meter_is_not_taken_to_have_imported_nothing(house):
+    house.report()
+    entity = await house.sensor()
+    house.report("unavailable")
+    while house.clock.hour < 17:
+        house.clock += timedelta(minutes=1)
+        entity._handle_tick(house.now())
+    assert entity.native_value is None
 
 
 async def test_another_meters_peak_is_not_restored(house):

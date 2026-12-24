@@ -1221,15 +1221,23 @@ appears a few minutes after it ends. It is an estimate: with a five-minute
 meter it is usually within about 0.2 kW, and can be out by about 1 kW when a
 large load switches close to a half-hour mark or the meter misses reports for
 10 to 15 minutes. A meter that reports exact readings, but only every few
-minutes, would be read too late by half that interval.
+minutes, would be read too late by half that interval. A meter that counts in
+1 kWh steps can be out by 2 kW.
 
 **Assumption.** A meter that stays available and reports no change has imported
 nothing. If a jump later shows otherwise, the half-hours it spans are recounted
-as incomplete.
+as incomplete. The exception is a first step of up to 0.5 kWh after such a
+silence, from a meter watched throughout and already seen to report changes less
+than 15 minutes apart: it is read as a load that has just begun. If that energy
+in fact built up over the silence, one half-hour is up to 1 kW too high and
+earlier ones up to 1 kW too low, with nothing marked.
 
 **Meter faults.** A step down, a rise faster than 80 kW (more than a 100 A
-three-phase supply can carry) and a jump straight back after a step down are
-not counted as import: the half-hours they touch are incomplete. After more
+three-phase supply can carry) and a jump straight back within 6 hours of a step
+down are not counted as import: the half-hours they touch are incomplete. On a
+meter without `last_reset` its daily restart is a step down, so a load in the
+next 6 hours that passes the old total in one step can leave that half-hour
+incomplete. After more
 than 15 minutes without a report, an unchanged value (often an old one restored
 after a restart) is not believed until it has held for 15 minutes more.
 
@@ -1240,7 +1248,8 @@ corrects itself. Both read high.
 
 The peak and the half-hour in progress are stored and survive restarts and
 reloads. A half-hour is lost when its start or end falls in a gap of more than
-15 minutes between meter reports with energy used in it.
+15 minutes between meter reports with energy used in it, apart from the small
+first step above.
 
 **Example Data:**
 ```
