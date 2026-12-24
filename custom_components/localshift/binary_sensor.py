@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -14,6 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import LocalShiftCoordinator
+from .state.not_following import DESCRIPTIONS
 
 
 async def async_setup_entry(
@@ -37,6 +41,7 @@ async def async_setup_entry(
         ExcessSolarAvailableSensor(coordinator, entry),
         # Tesla Override Detection sensor
         TeslaOverrideActiveSensor(coordinator, entry),
+        BatteryNotFollowingSensor(coordinator, entry),
         # Amber Express demand window (Issue #300)
         AmberExpressDemandWindowSensor(coordinator, entry),
     ]
@@ -255,6 +260,39 @@ class ExcessSolarAvailableSensor(LocalShiftBinarySensorBase):
             "battery_charging": d.battery_power_kw < -0.1,
             "can_add_load_now": d.can_add_load_now,
             "safe_additional_load_kw": round(d.safe_additional_load_kw, 1),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Battery not following (issues #1277, #1418)
+# ---------------------------------------------------------------------------
+
+
+class BatteryNotFollowingSensor(LocalShiftBinarySensorBase):
+    """Whether the battery is doing something other than what it was set to.
+
+    Report only: unlike the Tesla override below, LocalShift keeps planning and
+    commanding as before while this is on.
+    """
+
+    _attr_unique_id = "localshift_battery_not_following"
+    _attr_name = "Battery Not Following"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def _update_from_coordinator(self) -> None:
+        self._attr_is_on = (
+            self.coordinator.data.battery_not_following_reason is not None
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return why, in words, and since when."""
+        d = self.coordinator.data
+        since = d.battery_not_following_since
+        return {
+            "reason": d.battery_not_following_reason,
+            "since": dt_util.as_local(since).isoformat() if since else None,
+            "description": DESCRIPTIONS[d.battery_not_following_reason],
         }
 
 

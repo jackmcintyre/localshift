@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.localshift.binary_sensor import (
     AmberExpressDemandWindowSensor,
+    BatteryNotFollowingSensor,
     BoostChargeActiveSensor,
     BoostChargeNeededSensor,
     DemandWindowActiveSensor,
@@ -455,7 +456,7 @@ class TestAsyncSetupEntry:
     async def test_async_setup_entry_creates_all_sensors(
         self, mock_coordinator, mock_entry
     ):
-        """Test that async_setup_entry creates all 11 binary sensors."""
+        """Test that async_setup_entry creates all 12 binary sensors."""
         mock_entry.runtime_data = mock_coordinator
         added_entities = []
 
@@ -464,7 +465,7 @@ class TestAsyncSetupEntry:
 
         await async_setup_entry(MagicMock(), mock_entry, mock_async_add_entities)
 
-        assert len(added_entities) == 11
+        assert len(added_entities) == 12
 
         sensor_classes = [type(s) for s in added_entities]
         assert ForecastSpikeWithinWindowSensor in sensor_classes
@@ -478,6 +479,7 @@ class TestAsyncSetupEntry:
         assert ExcessSolarAvailableSensor in sensor_classes
         assert TeslaOverrideActiveSensor in sensor_classes
         assert AmberExpressDemandWindowSensor in sensor_classes
+        assert BatteryNotFollowingSensor in sensor_classes
 
     @pytest.mark.asyncio
     async def test_async_setup_entry_passes_coordinator(

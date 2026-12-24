@@ -131,7 +131,7 @@ class OptimizerSummarySensor(LocalShiftSensorBase):
 
         dw_entry_actual_at = getattr(d, "dw_entry_actual_at", None)
 
-        return {
+        attributes = {
             "enabled": summary.get("enabled", False),
             "success": summary.get("success", False),
             "error_message": summary.get("error_message"),
@@ -244,10 +244,17 @@ class OptimizerSummarySensor(LocalShiftSensorBase):
             ),
             "solar_blend_applied": avg_confidence < 1.0,
         }
+        # #1277/#1418: ``success`` is about the solve. Present only while the
+        # battery is not following what it produced.
+        if d.battery_not_following_reason:
+            attributes["battery_not_following"] = d.battery_not_following_reason
+        return attributes
 
     @property
     def icon(self) -> str:
         status = self._attr_native_value
+        if self.coordinator.data.battery_not_following_reason:
+            return "mdi:alert-outline"
         if status == "success":
             return "mdi:check-circle-outline"
         elif status == "failed":
