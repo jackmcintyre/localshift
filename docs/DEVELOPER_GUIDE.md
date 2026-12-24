@@ -480,6 +480,19 @@ uv run pytest -vvs
 
 See [tests/AGENTS.md](../tests/AGENTS.md) for test patterns.
 
+### Load test
+
+`load_test/` loads, reloads and unloads the whole integration on a current Home
+Assistant, from invented states with dry run on. The unit suite does not collect
+it, and it needs Python 3.14, which `uv` fetches. CI runs the same command:
+
+```bash
+uv run --isolated --no-project --python 3.14 --with-requirements load_test/requirements.txt pytest load_test
+```
+
+The Home Assistant version is the pin in `load_test/requirements.txt`; keep it at
+the version people run.
+
 ## Dead-code ratchet
 
 CI blocks on `uv run python scripts/dead_code_gate.py` (Lint workflow, issue
