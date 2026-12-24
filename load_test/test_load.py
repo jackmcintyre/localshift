@@ -101,39 +101,38 @@ def _set_house(hass, now):
         hass.states.async_set(const.DEFAULT_ENTITY_IDS[key], state, attributes)
 
 
-def _set_prices(hass, source, now):
-    """Price states in the source's shape; returns the entry data naming them."""
+def _price_ids(source):
+    """The entry data that names one pricing source's entities."""
     express = source == const.PRICING_SOURCE_AMBER_EXPRESS
     name = "amber_express_example" if express else "example"
     data = {
         const.CONF_PRICING_DATA_SOURCE: source,
+        const.CONF_PRICING_GENERAL_PRICE: f"sensor.{name}_general_price",
+        const.CONF_PRICING_FEED_IN_PRICE: f"sensor.{name}_feed_in_price",
         const.CONF_PRICING_PRICE_SPIKE: f"binary_sensor.{name}_price_spike",
     }
+    if not express:
+        data[const.CONF_PRICING_GENERAL_FORECAST] = f"sensor.{name}_general_forecast"
+        data[const.CONF_PRICING_FEED_IN_FORECAST] = f"sensor.{name}_feed_in_forecast"
+    return data
+
+
+def _set_prices(hass, data, now):
+    """Price states for the entities in `data`, in their source's shape."""
     hass.states.async_set(data[const.CONF_PRICING_PRICE_SPIKE], "off")
-    for price_key, forecast_key, channel, scale in (
-        (
-            const.CONF_PRICING_GENERAL_PRICE,
-            const.CONF_PRICING_GENERAL_FORECAST,
-            "general",
-            1,
-        ),
-        (
-            const.CONF_PRICING_FEED_IN_PRICE,
-            const.CONF_PRICING_FEED_IN_FORECAST,
-            "feed_in",
-            0.2,
-        ),
+    for price_key, forecast_key, scale in (
+        (const.CONF_PRICING_GENERAL_PRICE, const.CONF_PRICING_GENERAL_FORECAST, 1),
+        (const.CONF_PRICING_FEED_IN_PRICE, const.CONF_PRICING_FEED_IN_FORECAST, 0.2),
     ):
-        price = data[price_key] = f"sensor.{name}_{channel}_price"
         slots = _price_slots(now, scale)
         attributes = {"unit_of_measurement": "$/kWh"}
-        if express:
-            attributes["detailedForecast"] = slots
+        if forecast_key in data:  # Amber: the forecast is its own entity.
+            hass.states.async_set(
+                data[forecast_key], slots[0]["per_kwh"], {"forecasts": slots}
+            )
         else:
-            forecast = data[forecast_key] = f"sensor.{name}_{channel}_forecast"
-            hass.states.async_set(forecast, slots[0]["per_kwh"], {"forecasts": slots})
-        hass.states.async_set(price, slots[0]["per_kwh"], attributes)
-    return data
+            attributes["detailedForecast"] = slots
+        hass.states.async_set(data[price_key], slots[0]["per_kwh"], attributes)
 
 
 def _set_weather(hass, now):
@@ -189,20 +188,23 @@ async def test_loads_reloads_and_unloads(hass, freezer, caplog, source):
     await hass.config.async_set_time_zone("Australia/Brisbane")
     # The manifest depends on solcast_solar, which is not part of Home Assistant.
     mock_integration(hass, MockModule("solcast_solar"))
-    now = dt_util.now()
-    _set_house(hass, now)
-    _set_weather(hass, now)
+    prices = _price_ids(source)
     entry = MockConfigEntry(
         domain=const.DOMAIN,
-        data=_set_prices(hass, source, now)
-        | {const.CONF_WEATHER_ENTITY: "weather.example"},
+        data=prices | {const.CONF_WEATHER_ENTITY: "weather.example"},
         options={f"{SWITCH_STATE_PREFIX}{const.SWITCH_DRY_RUN}": True},
         version=1,
         minor_version=2,
     )
     entry.add_to_hass(hass)
 
+    # As after a restart: set up before any source entity has a state. No
+    # block_till_done until they do: the Solcast retry sleeps on the frozen clock.
     assert await hass.config_entries.async_setup(entry.entry_id)
+    now = dt_util.now()
+    _set_house(hass, now)
+    _set_prices(hass, prices, now)
+    _set_weather(hass, now)
     # Past the startup grace, and over the 1, 5 and 30 minute periodic tasks.
     await _run(hass, freezer, 31)
     _assert_running(hass, entry)
@@ -216,9 +218,10 @@ async def test_loads_reloads_and_unloads(hass, freezer, caplog, source):
     assert entry.state is ConfigEntryState.NOT_LOADED
 
     # Any logger: Home Assistant reports a failed platform or unload under its own.
+    # Tracebacks at any level: a caught planner crash only warns, summary unchanged.
     errors = [
         f"{r.name}: {r.getMessage()}"
         for r in caplog.get_records("setup") + caplog.get_records("call")
-        if r.levelno >= logging.ERROR
+        if r.levelno >= logging.ERROR or r.exc_info
     ]
     assert not errors

@@ -19,6 +19,8 @@ permissions:
 jobs:
   load-test:
     runs-on: ubuntu-latest
+    # A start that hangs must fail the job rather than sit for six hours.
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v4
