@@ -1,4 +1,4 @@
-"""Say so when the battery is not following (#1277, #1418).
+"""Say so when the battery is not, or may not be, following (#1277, #1418).
 
 Report only. Nothing that plans, picks a mode, writes to the Powerwall or
 handles a Tesla override reads what this records.
@@ -52,22 +52,20 @@ class NotFollowingDetector:
         self._draining_since: datetime | None = None
         self._last_seen: datetime | None = None
 
-    def update(self, data: CoordinatorData, now: datetime) -> bool:
-        """Record the reason and start time on ``data``; True if it changed."""
-        reported = self._reason
+    def update(self, data: CoordinatorData, now: datetime) -> None:
+        """Record the reason on ``data``, and when that reason started."""
         reason = self._observe(data, now)
         if reason is not None:
             self._last_seen = now
-            if reported is None:
+            if reason != self._reason:
                 self._since = now
         elif self._last_seen is None or now - self._last_seen < _CLEAR_AFTER:
-            return False
+            return
         else:
             self._since = None
         self._reason = reason
         data.battery_not_following_reason = reason
         data.battery_not_following_since = self._since
-        return reason != reported
 
     def _observe(self, data: CoordinatorData, now: datetime) -> str | None:
         """Return what this sample shows. Anything unreadable shows nothing."""

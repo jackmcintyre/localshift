@@ -93,7 +93,7 @@ views:
           - type: markdown
             content: |
               {% if is_state('binary_sensor.localshift_battery_not_following', 'on') %}
-              ⚠️ **The battery is not following the plan.** {{ state_attr('binary_sensor.localshift_battery_not_following', 'description') }} Since {{ as_datetime(state_attr('binary_sensor.localshift_battery_not_following', 'since')).strftime('%H:%M') }}.
+              ⚠️ **The battery {{ 'may not be' if is_state_attr('binary_sensor.localshift_battery_not_following', 'reason', 'storm_watch') else 'is not' }} following the plan.** {{ state_attr('binary_sensor.localshift_battery_not_following', 'description') }} Since {{ as_datetime(state_attr('binary_sensor.localshift_battery_not_following', 'since')).strftime('%H:%M') }}.
               {% endif %}
 
               {% set mode = states('select.localshift_battery_mode') %}

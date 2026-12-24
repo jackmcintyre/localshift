@@ -269,7 +269,7 @@ class ExcessSolarAvailableSensor(LocalShiftBinarySensorBase):
 
 
 class BatteryNotFollowingSensor(LocalShiftBinarySensorBase):
-    """Whether the battery is doing something other than what it was set to.
+    """Whether the battery is, or may be, not doing what it was set to.
 
     Report only: unlike the Tesla override below, LocalShift keeps planning and
     commanding as before while this is on.
