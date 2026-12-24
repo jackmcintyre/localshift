@@ -34,15 +34,13 @@ from .const import (
     SWITCH_SPIKE_DISCHARGE_CONSERVATIVE,
     SWITCH_SPIKE_DISCHARGE_ENABLED,
     SWITCH_STALE_SOLAR_CONSERVATIVE,
+    SWITCH_STATE_PREFIX,
     BatteryMode,
 )
 from .coordinator import LocalShiftCoordinator
 from .utils.option_restore import restore_unchanged
 
 _LOGGER = logging.getLogger(__name__)
-
-# Switch state persistence keys in options
-SWITCH_STATE_PREFIX = "switch_state_"
 
 SWITCH_KEYS = [
     SWITCH_AUTOMATION_ENABLED,

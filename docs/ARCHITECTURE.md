@@ -366,6 +366,27 @@ The state machine evaluates desired operating mode based on:
 
 See [PLANNING_MODEL.md](PLANNING_MODEL.md) for optimizer constraint design.
 
+### Restarts and transitions
+
+- **One decision window.** A mode may be re-decided only while the plan is computed for an evaluation that holds the decision token. The window closes before the battery writes start, so a reoptimize that runs during a transition updates the plan and cannot change the mode.
+- **Startup grace.** For 30 seconds after a start nothing is commanded. The first evaluation after that re-decides from the inputs it has, even if the price has not moved, and only then commands. Until an evaluation with a real plan has decided (not the fallback for a missing plan or a blocked safety gate), the next one gets the same chance. An export start keeps its 2-minute debounce.
+- **A running charge.** It is kept while the plan asks for it, including for the one evaluation in which the price-boundary gap holds back the plan's charge. With no plan it ends at the first evaluation on usable inputs; if inputs are still missing at grace end, nothing is decided and it is left to run until they arrive or the readiness fallback ends it (the listener below still applies).
+- **Inferred modes.** The mode found on the hardware at grace end is health-checked against what LocalShift would have written for it, so a healthy grid charge is left alone.
+- **Grid-charging listener.** The saved switches apply from the start, before the switch entities load. While automation is on and the mode is not yet established, the listener may leave grid charging on, but never inside the demand window (the configured window, or the provider's flag once a plan has read it), never once the readiness fallback is due, and for at most 4.5 minutes from start. An "on" it ignores is checked again every minute. With automation saved off, the saved manual pick applies at once.
+
+### No optimizer plan
+
+A cycle has no plan when the optimizer builds no slots, cannot use the SOC, raises, or the safety gate blocks its result; so does a cycle in which computing derived values raises (logged once per outage, and nothing but the readiness gate acts on it). A frozen decision with a healthy plan is not one.
+
+Having no plan is a missing input of the readiness gate once it has lasted 10 minutes (`PLAN_MISSING_LIMIT_MINUTES`), and at once for a grid or boost charge inside the demand window. The gate then writes SELF_CONSUMPTION through the same fallback as other readiness outages, without its two-minute hold, and resumes after plans have been back for 60 seconds. Automation readiness reads "not ready" with the time the plan was lost.
+
+- With the Demand Window Block switch off there is no window arm: only the 10-minute limit applies.
+- The window is the demand-window flag computed in that cycle; only when computing raised is it judged from the clock and the last flag read.
+- If the write is blocked by the control entities or fails, it is retried after 5, 10, 20, then every 30 minutes. While a charge is running inside the demand window it is retried on every evaluation, including while a recovery is being confirmed, and a "Transition Failed" notification is sent once.
+- A mode read from the hardware while computing was raising counts as unverified, and is read again after the first cycle that computes.
+- A recovery leaves one decision owed until a cycle with a real plan has used it.
+- Manual picks, automation off and dry run are untouched (dry run writes nothing).
+
 ## Decision Telemetry
 
 Each mode decision is recorded with the conditions at the time and its measured

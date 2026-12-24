@@ -4156,8 +4156,8 @@ class TestInvalidateDecisionFingerprint:
     ):
         """A token burned during startup grace (e.g. while the safety gate was
         still blocking, committing the SC fallback) must not pin that fallback
-        after grace ends: grace-end invalidates the fingerprint so the next
-        evaluation re-decides from the now-populated inputs.
+        after grace ends: the evaluation that ends the grace re-decides from the
+        now-populated inputs, before it commands anything (#1306).
         """
         coordinator_data.general_price = 0.25
         coordinator_data.automation_ready = True
@@ -4170,14 +4170,10 @@ class TestInvalidateDecisionFingerprint:
         assert engine.last_decision_allowed is True
         assert state_machine._last_evaluated_fingerprint is not None
 
-        # Grace expires → eval 2 hits the grace-end branch, which invalidates.
+        # Grace expires. Eval 2: prices UNCHANGED, yet decision-allowed — the
+        # plan can replace the fallback committed during grace instead of
+        # staying frozen until the next genuine price change.
         state_machine._startup_grace_until = dt_aware(2020, 1, 1, 0, 0, 0)
-        asyncio.run(state_machine.evaluate_state_machine(coordinator_data, engine))
-        assert state_machine._last_evaluated_fingerprint is None
-
-        # Eval 3: prices UNCHANGED, yet decision-allowed — the plan can replace
-        # the fallback committed during grace instead of staying frozen until
-        # the next genuine price change.
         engine.plan_mode = BatteryMode.GRID_CHARGING
         asyncio.run(state_machine.evaluate_state_machine(coordinator_data, engine))
         assert engine.last_decision_allowed is True

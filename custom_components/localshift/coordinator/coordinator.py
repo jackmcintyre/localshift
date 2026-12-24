@@ -36,6 +36,7 @@ from ..const import (
     DEFAULT_BATTERY_TARGET,
     DEFAULT_DEMAND_WINDOW_END,
     SWITCH_DEFAULTS,
+    SWITCH_STATE_PREFIX,
     BatteryMode,
 )
 from ..forecast.bootstrapper import ForecastBootstrapper
@@ -363,6 +364,13 @@ class LocalShiftCoordinator:
         self._unsub_homeassistant_stop = self.hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._handle_homeassistant_stop
         )
+        # Issue #1318: the saved switches rule from here on. The switch platform
+        # loads only after async_start returns, and until then automation read
+        # as on and dry run as off.
+        for key, default in SWITCH_DEFAULTS.items():
+            self._switch_states[key] = self.entry.options.get(
+                f"{SWITCH_STATE_PREFIX}{key}", default
+            )
         self._battery_controller = BatteryController(
             self.hass,
             self.get_entity_id,

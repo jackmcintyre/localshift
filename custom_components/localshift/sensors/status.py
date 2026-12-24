@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.helpers.entity import EntityCategory
+from homeassistant.util import dt as dt_util
 
 from .base import LocalShiftSensorBase
 
@@ -224,7 +225,8 @@ class AutomationReadySensor(LocalShiftSensorBase):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def _update_from_coordinator(self) -> None:
-        if self.coordinator.data.automation_ready:
+        d = self.coordinator.data
+        if d.automation_ready and d.plan_missing_since is None:
             self._attr_native_value = "ready"
         else:
             self._attr_native_value = "not_ready"
@@ -232,10 +234,14 @@ class AutomationReadySensor(LocalShiftSensorBase):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self.coordinator.data
+        missing = d.automation_ready_missing
+        if d.plan_missing_since is not None:
+            since = dt_util.as_local(d.plan_missing_since).strftime("%H:%M")
+            missing = [*missing, f"No optimizer plan since {since}"]
         return {
-            "automation_ready": d.automation_ready,
+            "automation_ready": d.automation_ready and d.plan_missing_since is None,
             "status_checks": d.automation_ready_status,
-            "missing_inputs": d.automation_ready_missing,
+            "missing_inputs": missing,
             "soc": d.soc,
             "operation_mode": d.operation_mode,
             "backup_reserve": d.backup_reserve,
