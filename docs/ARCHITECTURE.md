@@ -378,6 +378,14 @@ September 2026 after it produced no measurable gain. See
 [LEARNING_SYSTEM.md](LEARNING_SYSTEM.md) for the evidence and for what would
 have to be true to bring it back.
 
+## Demand Peak (read-only)
+
+`sensor.localshift_demand_peak` sits outside the coordinator tick. The sensor
+(`sensors/demand.py`) runs on its own one-minute timer, reads the configured
+grid import meter and the current forecast interval's demand flag, and keeps
+its own Store. The calculation (`utils/demand_peak.py`) has no Home Assistant
+calls. Nothing in planning or battery control reads it.
+
 ## Related Documentation
 
 - [PLANNING_MODEL.md](PLANNING_MODEL.md) - Optimizer constraint design (MUST READ for engine changes)
