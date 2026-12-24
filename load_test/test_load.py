@@ -151,6 +151,14 @@ def _set_weather(hass, now):
     )
 
 
+def _set_sources(hass, prices):
+    """Every state and service the integration reads."""
+    now = dt_util.now()
+    _set_house(hass, now)
+    _set_prices(hass, prices, now)
+    _set_weather(hass, now)
+
+
 def _assert_running(hass, entry):
     assert entry.state is ConfigEntryState.LOADED
     registry = er.async_get(hass)
@@ -171,6 +179,9 @@ def _assert_running(hass, entry):
     assert {0.1, 0.3, 0.5} <= {d["buy_price"] for d in decisions}
     assert {0.02, 0.06, 0.1} <= {d["sell_price"] for d in decisions}
     assert any(d["solar_kwh"] > 0 for d in decisions)
+    # Still planning, not only at start-up. A plan is made on each 1-minute tick.
+    computed = dt_util.parse_datetime(plan.attributes["computed_at"])
+    assert dt_util.now() - computed < timedelta(minutes=2)
 
 
 async def _run(hass, freezer, minutes):
@@ -184,7 +195,10 @@ async def _run(hass, freezer, minutes):
 @pytest.mark.parametrize(
     "source", [const.PRICING_SOURCE_AMBER, const.PRICING_SOURCE_AMBER_EXPRESS]
 )
-async def test_loads_reloads_and_unloads(hass, freezer, caplog, source):
+@pytest.mark.parametrize(
+    "states_first", [True, False], ids=["first_install", "restart"]
+)
+async def test_loads_reloads_and_unloads(hass, freezer, caplog, source, states_first):
     await hass.config.async_set_time_zone("Australia/Brisbane")
     # The manifest depends on solcast_solar, which is not part of Home Assistant.
     mock_integration(hass, MockModule("solcast_solar"))
@@ -198,13 +212,14 @@ async def test_loads_reloads_and_unloads(hass, freezer, caplog, source):
     )
     entry.add_to_hass(hass)
 
-    # As after a restart: set up before any source entity has a state. No
-    # block_till_done until they do: the Solcast retry sleeps on the frozen clock.
+    # On a first install the sources already have states at setup. After a
+    # restart none has yet, and there is no block_till_done until they do: the
+    # Solcast retry sleeps on the frozen clock.
+    if states_first:
+        _set_sources(hass, prices)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    now = dt_util.now()
-    _set_house(hass, now)
-    _set_prices(hass, prices, now)
-    _set_weather(hass, now)
+    if not states_first:
+        _set_sources(hass, prices)
     # Past the startup grace, and over the 1, 5 and 30 minute periodic tasks.
     await _run(hass, freezer, 31)
     _assert_running(hass, entry)

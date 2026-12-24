@@ -19,7 +19,8 @@ permissions:
 jobs:
   load-test:
     runs-on: ubuntu-latest
-    # A start that hangs must fail the job rather than sit for six hours.
+    # Backstop: GitHub cancels the job at this limit instead of after six hours.
+    # A hung test fails sooner (faulthandler_timeout in load_test/pytest.ini).
     timeout-minutes: 10
 
     steps:
