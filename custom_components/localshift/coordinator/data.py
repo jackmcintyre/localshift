@@ -132,6 +132,8 @@ class CoordinatorData:
     prices_available: bool = (
         True  # False when price entities are unavailable (Issue #330)
     )
+    # Which price feeds have stopped updating and since when (#1405); None if none.
+    price_stale_reason: str | None = None
     general_forecast: list[ForecastSlot] = field(default_factory=list)
     feed_in_forecast: list[ForecastSlot] = field(default_factory=list)
     solcast_today: list[dict[str, Any]] = field(default_factory=list)
@@ -393,6 +395,12 @@ class CoordinatorData:
     # --- Startup ready state (Issue #349) ---
     # Tracks whether all required inputs are valid before making automation decisions
     automation_ready: bool = False  # True when all required inputs are valid
+    # Issue #1406: False when this cycle's optimizer produced no usable plan.
+    # compute_derived_values clears it and an admitted plan sets it again.
+    plan_made: bool = True
+    # Since when there has been no plan, once that counts as a missing input.
+    plan_missing_since: datetime | None = None
+
     automation_ready_status: dict[str, bool] = field(
         default_factory=dict
     )  # input_name -> is_valid

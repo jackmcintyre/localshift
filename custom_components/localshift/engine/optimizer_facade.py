@@ -803,6 +803,7 @@ class OptimizerFacade:
         try:
             new_mode = _BatteryMode(battery_mode_str)
             data.optimizer_last_apply_status = "ready_to_apply"
+            data.plan_made = True
 
             # A token granted purely by an epoch is one-directional in what
             # raised it, so it must be one-directional in what it commits.
@@ -1861,6 +1862,7 @@ class OptimizerFacade:
                 "optimizer decision. The trigger re-arms on the next good plan.",
                 data.debug_plan_mode_pending,
             )
+        data.plan_made = False
         data.debug_mode_source = "fallback"
         data.debug_forecast_slot_found = False
         data.debug_forecast_slot_time = ""

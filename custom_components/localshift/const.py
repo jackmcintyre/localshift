@@ -513,6 +513,9 @@ SWITCH_PLANNER_KNOWS_CURRENT_MODE = "planner_knows_current_mode"
 # Consolidated notification switch (Issue #214)
 SWITCH_NOTIFICATIONS_ENABLED = "notifications_enabled"
 
+# Options key prefix under which each switch's state is persisted.
+SWITCH_STATE_PREFIX = "switch_state_"
+
 SWITCH_DEFAULTS = {
     SWITCH_AUTOMATION_ENABLED: True,
     # Issue #1120: spike export ships OFF; existing installs are turned off once
@@ -730,6 +733,11 @@ READINESS_LOSS_CONFIRM_SECONDS = 120
 # After a fallback, inputs must stay valid this long before decisions resume, so
 # a one-tick blip between two outages does not end the outage.
 READINESS_RECOVERY_CONFIRM_SECONDS = 60
+# Issue #1406: how long the optimizer may produce no plan before the running mode
+# is given up through the same fallback. Two price intervals, so one missed cycle
+# or a restart hiccup never stops a charge. A charge inside the demand window
+# does not wait.
+PLAN_MISSING_LIMIT_MINUTES = 10
 # A failing fallback write is retried after 5, 10, 20 minutes, then this often.
 READINESS_FALLBACK_RETRY_CAP_MINUTES = 30
 # The readiness checks (keys of ``automation_ready_status``) that gate decisions

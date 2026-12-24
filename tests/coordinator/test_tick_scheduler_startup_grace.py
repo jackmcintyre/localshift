@@ -8,10 +8,12 @@ stand-in.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from custom_components.localshift.coordinator import CoordinatorData
 from custom_components.localshift.coordinator.tick_scheduler import TickScheduler
 from custom_components.localshift.pricing.provider import missing_price_log_level
 from custom_components.localshift.state.machine import StateMachine
@@ -105,26 +107,34 @@ def test_medium_tick_still_skips_inside_the_grace():
 
 
 def test_dispatched_evaluation_clears_the_expired_grace():
-    # The tick lets an evaluation through; the real grace handler it reaches
-    # clears the deadline and invalidates the decision fingerprint (#622).
+    # The tick lets an evaluation through; it clears the deadline and is itself
+    # an allowed re-decision although the price context has not moved (#622,
+    # #1306).
     machine = _machine()
     scheduler, coordinator = _scheduler(machine)
+    data = CoordinatorData()
+    data.general_price = 0.20
+    data.feed_in_price = 0.05
+    data.decision_log = []
+    data.automation_ready = True
+    allowed: list[bool] = []
+    engine = MagicMock()
+    engine.compute_derived_values.side_effect = lambda d: allowed.append(
+        d.mode_decision_allowed
+    )
+
+    def _evaluate_at(now: datetime) -> None:
+        with patch(NOW_PATH, return_value=now):
+            asyncio.run(machine.evaluate_state_machine(data, engine))
+
     with patch(NOW_PATH, return_value=T0):
         machine.set_startup_grace(30)
-    handled: list[bool] = []
-
-    def _evaluate(now: datetime) -> None:
-        with patch.object(machine, "invalidate_decision_fingerprint") as invalidate:
-            data = MagicMock()
-            data.automation_ready = True
-            handled.append(machine._handle_startup_grace_period(data, now))
-            invalidate.assert_called_once()
-
-    coordinator.evaluation_dispatcher.on_fast_tick.side_effect = _evaluate
+    _evaluate_at(T0 + timedelta(seconds=5))  # in the grace: takes the token
+    coordinator.evaluation_dispatcher.on_fast_tick.side_effect = _evaluate_at
 
     _tick(scheduler, "handle_fast_tick", T0 + timedelta(minutes=1))
 
-    assert handled
+    assert allowed == [True, True]
     assert machine.startup_grace_until is None
 
 
