@@ -1,8 +1,7 @@
-"""Demand peak sensor (issue #1419): this month's costliest half-hour so far.
+"""Demand peak sensor (issue #1419): read-only, on its own once-a-minute timer.
 
-Read-only. It runs on its own once-a-minute timer and takes no part in the
-coordinator tick, so nothing here can reach planning or battery commands. The
-calculation is in ``utils/demand_peak.py``.
+It takes no part in the coordinator tick, so nothing here can reach planning or
+battery commands. The calculation is in ``utils/demand_peak.py``.
 """
 
 from __future__ import annotations
@@ -13,10 +12,12 @@ from datetime import datetime, time, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.const import UnitOfEnergy
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import EnergyConverter
 
 from ..const import (
     CONF_BILLING_RESET_DAY,
@@ -36,7 +37,6 @@ _LOGGER = logging.getLogger(__name__)
 
 _TICK = timedelta(minutes=1)
 _SAVE_DELAY = 30
-_KWH_PER_UNIT = {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
 
 
 class DemandPeakSensor(LocalShiftSensorBase):
@@ -50,7 +50,7 @@ class DemandPeakSensor(LocalShiftSensorBase):
     _attr_suggested_display_precision = 2
     _attr_should_poll = False
     # Replaced, never mutated, on each update.
-    _attributes: dict[str, Any] = {}
+    _attributes: dict[str, Any] = {"meter_entity": None}
 
     def __init__(self, coordinator, entry) -> None:
         super().__init__(coordinator, entry)
@@ -60,7 +60,6 @@ class DemandPeakSensor(LocalShiftSensorBase):
         self._failed = False
         self._bad_unit = False
         self._attr_native_value = None
-        self._attributes: dict[str, Any] = {"meter_entity": None}
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -69,13 +68,15 @@ class DemandPeakSensor(LocalShiftSensorBase):
     async def async_added_to_hass(self) -> None:
         # No coordinator listener: see the module docstring.
         try:
-            self._store = Store(
+            store = self._store = Store(
                 self.hass, 1, f"localshift.demand_peak.{self._entry.entry_id}"
             )
-            saved = await self._store.async_load()
-            if saved and saved.get("meter") == self._configured_meter():
+            # A record for another meter is dropped by the first tick.
+            if saved := await store.async_load():
                 self._meter = saved["meter"]
-                self._tracker = self._new_tracker(saved.get("tracker"))
+                self._tracker = DemandPeakTracker(
+                    dt_util.DEFAULT_TIME_ZONE, saved.get("tracker")
+                )
         except Exception:
             _LOGGER.warning("Demand peak could not be restored", exc_info=True)
         self.async_on_remove(
@@ -100,23 +101,18 @@ class DemandPeakSensor(LocalShiftSensorBase):
                 _LOGGER.warning("Demand peak could not be updated", exc_info=True)
                 self._failed = True
 
-    def _configured_meter(self) -> str | None:
-        return self._entry.options.get(CONF_GRID_IMPORT_METER) or None
-
-    def _new_tracker(self, saved: dict[str, Any] | None = None) -> DemandPeakTracker:
-        return DemandPeakTracker(dt_util.DEFAULT_TIME_ZONE, saved)
-
     def _record(self) -> dict[str, Any]:
-        return {"meter": self._meter, "tracker": self._tracker.to_dict()}
+        tracker = self._tracker
+        return {"meter": self._meter, "tracker": tracker and tracker.to_dict()}
 
     def _update(self, now: float) -> None:
-        meter = self._configured_meter()
+        meter = self._entry.options.get(CONF_GRID_IMPORT_METER) or None
         if meter != self._meter:
             self._meter, self._tracker = meter, None
         if meter is None:
             return
         if self._tracker is None:
-            self._tracker = self._new_tracker()
+            self._tracker = DemandPeakTracker(dt_util.DEFAULT_TIME_ZONE)
         reading = self._read_meter(meter)
         added = reading is not None and self._tracker.add_reading(*reading)
         options = self._entry.options
@@ -142,10 +138,10 @@ class DemandPeakSensor(LocalShiftSensorBase):
         state = self.hass.states.get(meter)
         if state is None or state.state in ("unknown", "unavailable"):
             return None
-        factor = _KWH_PER_UNIT.get(state.attributes.get("unit_of_measurement"))
-        if factor is None:
+        unit = state.attributes.get("unit_of_measurement")
+        if unit not in EnergyConverter.VALID_UNITS:
             if not self._bad_unit:
-                _LOGGER.warning("%s is not an energy meter (Wh, kWh or MWh)", meter)
+                _LOGGER.warning("%s is not an energy meter", meter)
                 self._bad_unit = True
             return None
         try:
@@ -157,7 +153,7 @@ class DemandPeakSensor(LocalShiftSensorBase):
         last_reset = state.attributes.get("last_reset")
         return (
             state.last_reported.timestamp(),
-            value * factor,
+            EnergyConverter.convert(value, unit, UnitOfEnergy.KILO_WATT_HOUR),
             None if last_reset is None else str(last_reset),
         )
 

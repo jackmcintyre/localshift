@@ -90,6 +90,19 @@ def run(
         now += 60
 
 
+def watched_from_the_start(day: str = "2026-06-10") -> DemandPeakTracker:
+    """A tracker that was running when a billing period began (use its day)."""
+    tracker = DemandPeakTracker(TZ)
+    tracker.tick(
+        at("00:00", day),
+        available=False,
+        flag=None,
+        window=WINDOW,
+        reset_day=date.fromisoformat(day).day,
+    )
+    return tracker
+
+
 def naive_peak(load: Load, first: float, start: float, end: float):
     """The wrong way: the newest report at each half-hour mark, unshifted."""
     meter = Meter(load, first)
@@ -123,9 +136,9 @@ LATE_PEAK = Load(
     ("load", "peak_start"), [(SURGE, "17:30"), (LATE_PEAK, "20:00")]
 )
 def test_lagging_meter_lands_in_the_right_half_hour(load, peak_start, first_report):
-    tracker = DemandPeakTracker(TZ)
+    tracker = watched_from_the_start()
     first = at("13:00") + first_report
-    run(tracker, Meter(load, first), at("14:00"), at("22:00"))
+    run(tracker, Meter(load, first), at("14:00"), at("22:00"), reset_day=10)
 
     assert hhmm(tracker.peak_start) == peak_start
     assert tracker.peak_kw == pytest.approx(load.kw_between(at(peak_start)), abs=0.3)
@@ -288,35 +301,45 @@ def test_a_short_restart_loses_nothing():
     assert second.peak_kw == pytest.approx(2.0, abs=0.2)
 
 
-def test_an_incomplete_half_hour_over_the_peak_is_a_labelled_lower_bound():
+def test_a_missed_half_hour_never_sets_the_peak_and_the_peak_says_so():
     load = Load(
         ("13:00", 0.0),
         ("15:30", 1.0),
         ("16:00", 0.0),
         ("18:00", 6.0),
         ("18:30", 0.0),
+        ("20:00", 0.5),
     )
     meter = Meter(load, at("13:00") + 100)
-    tracker = DemandPeakTracker(TZ)
-    run(tracker, meter, at("14:00"), at("18:27"))
-    # down from 18:27 until well after the half-hour's end
-    run(tracker, meter, at("19:30"), at("20:30"))
-
-    assert tracker.peak_is_lower_bound is True
-    assert hhmm(tracker.peak_start) == "18:00"
-    assert 1.5 < tracker.peak_kw <= 6.0
-    assert tracker.incomplete_count >= 1
-
-
-def test_a_complete_half_hour_replaces_a_lower_bound():
-    load = Load(("13:00", 0.0), ("18:00", 3.0), ("18:30", 0.0), ("20:00", 5.0))
-    meter = Meter(load, at("13:00") + 100)
-    tracker = DemandPeakTracker(TZ)
-    run(tracker, meter, at("14:00"), at("18:27"))
-    run(tracker, meter, at("19:30"), at("21:00"))
-
+    tracker = watched_from_the_start()
+    run(tracker, meter, at("14:00"), at("18:27"), reset_day=10)
     assert tracker.peak_is_lower_bound is False
-    assert hhmm(tracker.peak_start) == "20:00"
+    # down from 18:27 until well after the half-hour's end
+    run(tracker, meter, at("19:30"), at("21:00"), reset_day=10)
+
+    assert hhmm(tracker.peak_start) == "15:30"
+    assert tracker.peak_kw == pytest.approx(1.0, abs=0.2)
+    assert tracker.incomplete_count >= 1
+    assert tracker.peak_is_lower_bound is True
+
+
+def test_tracking_that_starts_part_way_through_a_period_is_a_lower_bound():
+    tracker = DemandPeakTracker(TZ)
+    meter = Meter(Load(("13:00", 1.0)), at("13:00") + 100)
+    run(tracker, meter, at("14:00"), at("19:00"))
+    assert tracker.incomplete_count == 0
+    assert tracker.peak_is_lower_bound is True
+
+    since = tracker.tracking_since
+    tracker.tick(
+        at("00:00", "2026-07-01"),
+        available=True,
+        flag=None,
+        window=WINDOW,
+        reset_day=1,
+    )
+    assert tracker.peak_is_lower_bound is (tracker.incomplete_count > 0)
+    assert tracker.tracking_since == since  # an ordinary new period keeps it
 
 
 def test_meter_unavailable_then_given_up_as_incomplete():
@@ -432,3 +455,283 @@ def test_a_damaged_saved_record_starts_fresh():
     tracker = DemandPeakTracker(TZ, {"readings": "nonsense"})
     assert tracker.peak_kw is None
     assert tracker.to_dict()["readings"] == []
+
+
+def feed(tracker, readings, *, reset_day=10, flag=None, last_reset="day"):
+    """Give ``(clock, kWh)`` reports to the tracker, ticking at each."""
+    for clock, kwh in readings:
+        tracker.add_reading(at(clock), kwh, last_reset)
+        tracker.tick(
+            at(clock), available=True, flag=flag, window=WINDOW, reset_day=reset_day
+        )
+
+
+def steady(first: str, last: str, kwh: float, kw: float):
+    """Five-minute reports of a steady import, from ``first`` to ``last``."""
+    start, end = at(first), at(last)
+    return [
+        (hhmm(start + 300 * i), kwh + kw * i / 12)
+        for i in range(int((end - start) // 300) + 1)
+    ]
+
+
+@pytest.mark.parametrize("day_total", [3.0, 8.0, 41.0])
+@pytest.mark.parametrize(
+    "zeros",
+    [("17:10",), ("17:30",), ("17:10", "17:15", "17:20")],
+    ids=["inside", "straddling-a-mark", "three-reports"],
+)
+def test_a_meter_that_drops_to_zero_and_back_never_makes_a_peak(day_total, zeros):
+    readings = [
+        (clock, 0.0 if clock in zeros else kwh)
+        for clock, kwh in steady("15:00", "20:00", day_total, 0.8)
+    ]
+    tracker = watched_from_the_start()
+    feed(tracker, readings)
+
+    assert tracker.peak_kw == pytest.approx(0.8, abs=0.05)
+    assert tracker.incomplete_count >= 1
+    assert tracker.peak_is_lower_bound is True
+
+
+def test_a_drop_and_the_missed_half_hours_are_kept_over_a_restart():
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "17:20", 1.0, 0.8))
+    feed(tracker, [("17:25", 0.0), ("17:30", 0.0), ("17:35", 0.0)])
+    missed = tracker.incomplete_count
+    again = DemandPeakTracker(TZ, tracker.to_dict())
+    assert again.incomplete_count == missed >= 1
+    feed(again, steady("17:40", "20:00", 3.13, 0.8))
+    assert again.peak_kw == pytest.approx(0.8, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [("17:10", 80.0)],  # one report far too high, then back
+        [("17:10", 0.0), ("17:15", 0.2)],  # zero, then creeping, then back
+        # zero, then noisy, with a second small fall before it comes back
+        [
+            ("17:10", 0.0),
+            ("17:15", 0.5),
+            ("17:20", 0.3),
+            ("17:25", 0.6),
+            ("17:30", 0.7),
+            ("17:35", 0.8),
+            ("17:40", 0.9),
+        ],
+    ],
+)
+def test_other_glitches_never_make_a_peak(bad):
+    wrong = dict(bad)
+    tracker = watched_from_the_start()
+    feed(
+        tracker,
+        [(c, wrong.get(c, k)) for c, k in steady("15:00", "20:00", 2.0, 0.8)],
+    )
+    assert tracker.peak_kw == pytest.approx(0.8, abs=0.05)
+    assert tracker.incomplete_count >= 1
+
+
+def test_a_first_report_of_zero_is_not_followed_by_a_false_peak():
+    """Nothing to compare with: only the size of the step gives it away."""
+    tracker = watched_from_the_start()
+    feed(tracker, steady("14:55", "17:10", 0.0, 0.0))
+    feed(tracker, steady("17:15", "20:00", 40.0, 0.8))
+    assert tracker.peak_kw == pytest.approx(0.8, abs=0.05)
+
+
+@pytest.mark.parametrize("ended_by", ["recovery", "a new last_reset"])
+def test_a_surge_after_a_fault_is_over_is_believed(ended_by):
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "15:30", 0.5, 0.0))
+    feed(tracker, [("15:35", 0.0)])
+    cycle = "day" if ended_by == "recovery" else "next"
+    level = 0.5 if ended_by == "recovery" else 0.0
+    feed(tracker, steady("15:40", "17:00", level, 0.0), last_reset=cycle)
+    missed = tracker.incomplete_count
+    feed(tracker, steady("17:05", "20:00", level + 8 / 12, 8.0), last_reset=cycle)
+    assert tracker.peak_kw == pytest.approx(8.0, abs=0.05)
+    assert tracker.incomplete_count == missed
+
+
+def test_coarse_steps_from_a_fast_meter_are_not_faults():
+    tracker = watched_from_the_start()
+    tracker.add_reading(at("15:00"), 1.0, None)
+    tracker.add_reading(at("15:00:30"), 2.0, None)
+    assert tracker.to_dict()["readings"][-1][2] == 0  # same segment
+
+
+def test_a_large_three_phase_home_is_believed():
+    tracker = watched_from_the_start()
+    feed(tracker, steady("14:55", "17:00", 0.0, 70.0))
+    assert tracker.peak_kw == pytest.approx(70.0)
+    assert tracker.incomplete_count == 0
+
+
+def test_a_counter_restarting_without_last_reset_costs_only_the_two_it_touches():
+    """A total that restarts and later climbs past its old value is real."""
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "15:30", 0.0, 2.0), last_reset=None)
+    feed(tracker, steady("15:35", "20:00", 0.0, 2.0), last_reset=None)
+    assert tracker.incomplete_count == 2  # the two either side of the fall
+    assert tracker.peak_kw == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize(
+    "outage",
+    ["home assistant stopped", "meter unavailable"],
+)
+def test_an_old_value_repeated_after_silence_is_not_booked_to_one_half_hour(outage):
+    """1.5 kW throughout; the hour's energy arrives after the old value does."""
+    tracker = watched_from_the_start()
+    # an earlier silence, ended by a new value: the next one starts afresh
+    feed(tracker, [("14:00", 0.0), ("14:20", 0.0), ("14:25", 0.1)])
+    feed(tracker, steady("14:55", "17:15", 0.0 + 0.1, 1.5))
+    held = tracker.to_dict()["readings"][-1][1]
+    if outage == "meter unavailable":
+        for minute in range(16, 80):
+            now = at("17:00") + 60 * minute
+            tracker.tick(now, available=False, flag=None, window=WINDOW, reset_day=10)
+    for clock in ("18:20", "18:21", "18:22"):
+        feed(tracker, [(clock, held)])
+    feed(tracker, steady("18:24", "20:00", held + 1.5 * 69 / 60, 1.5))
+
+    assert tracker.peak_kw == pytest.approx(1.5, abs=0.05)
+    assert tracker.incomplete_count >= 3
+    assert tracker.peak_is_lower_bound is True
+
+
+def test_a_value_still_unchanged_after_a_long_wait_is_believed():
+    """Nothing imported for an hour after a silence, then a real surge."""
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "15:30", 1.0, 0.0))
+    feed(tracker, steady("16:30", "18:00", 1.0, 0.0))
+    feed(tracker, steady("18:05", "20:00", 1.25, 3.0))
+
+    assert tracker.incomplete_count == 0
+    assert tracker.peak_kw == pytest.approx(3.0, abs=0.05)
+
+
+def test_dips_too_small_to_be_a_fault_are_not_taken_back():
+    tracker = watched_from_the_start()
+    feed(tracker, [("15:00", 5.0), ("15:05", 5.0 - 0.005)])
+    assert tracker.to_dict()["readings"][-1] == [at("15:05"), 5.0, 0]
+
+
+@pytest.mark.parametrize("down", [True, False], ids=["unavailable", "not running"])
+def test_a_half_hour_not_watched_throughout_is_never_closed_as_zero(down):
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "17:00", 1.0, 0.0))
+    for minute in range(1, 120):
+        now = at("17:00") + 60 * minute
+        missing = 5 <= minute < 20
+        if missing and not down:
+            continue
+        tracker.tick(now, available=not missing, flag=None, window=WINDOW, reset_day=10)
+    assert tracker.incomplete_count == 0  # 17:00 is still waiting for a report
+    for minute in range(120, 7 * 60):
+        tracker.tick(
+            at("17:00") + 60 * minute,
+            available=True,
+            flag=None,
+            window=WINDOW,
+            reset_day=10,
+        )
+    assert tracker.incomplete_count == 1
+
+
+def test_a_short_restart_with_a_silent_meter_still_closes_as_zero():
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "17:00", 1.0, 0.0))
+
+    def watch(who, first, last):
+        for now in range(int(at(first)), int(at(last)), 60):
+            who.tick(float(now), available=True, flag=None, window=WINDOW, reset_day=10)
+
+    watch(tracker, "17:00", "17:12")
+    again = DemandPeakTracker(TZ, tracker.to_dict())
+    watch(again, "17:14", "18:20")
+    assert again.incomplete_count == 0
+    assert again.to_dict()["quiet"] == [int(at("17:00")), int(at("17:30"))]
+
+
+@pytest.mark.parametrize(("votes_on", "counted"), [(5, False), (20, True)])
+def test_a_half_hour_counts_by_most_of_its_flag_votes_kept_over_a_restart(
+    votes_on, counted
+):
+    tracker = watched_from_the_start()
+
+    def minute(who, n, flag):
+        now = at("22:00") + 60 * n  # outside the configured window
+        if n % 5 == 0:
+            who.add_reading(now, n / 60, None)
+        who.tick(now, available=True, flag=flag, window=WINDOW, reset_day=10)
+
+    for n in range(30):
+        minute(tracker, n, n < votes_on)
+    again = DemandPeakTracker(TZ, tracker.to_dict())
+    for n in range(30, 36):
+        minute(again, n, None)
+    assert (again.peak_kw is not None) is counted
+
+
+def test_a_blind_spell_is_remembered_over_a_restart():
+    tracker = watched_from_the_start()
+    feed(tracker, steady("15:00", "17:00", 1.0, 0.0))
+    for minute in range(1, 23):
+        tracker.tick(
+            at("17:00") + 60 * minute,
+            available=not 5 <= minute < 20,
+            flag=None,
+            window=WINDOW,
+            reset_day=10,
+        )
+    again = DemandPeakTracker(TZ, tracker.to_dict())
+    for minute in range(23, 7 * 60):
+        again.tick(
+            at("17:00") + 60 * minute,
+            available=True,
+            flag=None,
+            window=WINDOW,
+            reset_day=10,
+        )
+    assert again.incomplete_count == 1
+
+
+def test_the_meters_delay_is_kept_over_a_restart():
+    tracker = DemandPeakTracker(TZ)
+    feed(tracker, steady("15:00", "16:00", 0.0, 1.0))
+    assert DemandPeakTracker(TZ, tracker.to_dict()).meter_delay == 150
+
+
+def test_a_long_gap_with_hardly_any_energy_is_still_complete():
+    tracker = watched_from_the_start()
+    feed(
+        tracker,
+        [(hhmm(at("15:00") + 1200 * i), 1.0 + 0.06 * i) for i in range(16)],
+    )
+    assert tracker.incomplete_count == 0
+    assert tracker.peak_kw is not None
+
+
+@pytest.mark.parametrize(
+    ("new_day", "start"),
+    [(25, date(2026, 5, 25)), (5, date(2026, 6, 5))],
+    ids=["period starts earlier", "period starts later and the peak goes"],
+)
+def test_moving_the_reset_day_does_not_claim_cover_it_lacks(new_day, start):
+    tracker = watched_from_the_start("2026-06-01")
+    two = at("16:00", "2026-06-02")
+    for i in range(13):
+        tracker.add_reading(two + 300 * i, 1.0 + i / 4, "day")
+        tracker.tick(
+            two + 300 * i, available=True, flag=True, window=WINDOW, reset_day=1
+        )
+    feed(tracker, [("15:00", 9.0)], reset_day=1)
+    assert tracker.peak_kw == pytest.approx(3.0)
+
+    feed(tracker, [("15:05", 9.0)], reset_day=new_day)
+    assert tracker.period_start == start
+    assert tracker.tracking_since == at("15:05")
+    assert tracker.peak_is_lower_bound is True
