@@ -84,6 +84,10 @@ LEARNING_SAVE_INTERVAL = timedelta(minutes=5)
 # every store its latest data, in no time, and the limit is never reached.
 FINAL_SAVE_STORE_TIMEOUT = 10.0
 
+# How long a button press waits for the load history (#1319), including any wait
+# behind reads already queued, so the plan it asked for is not left hanging.
+HISTORY_REREAD_TIMEOUT = 60.0
+
 # Solcast startup retry configuration
 SOLCAST_STARTUP_RETRY_DELAY = timedelta(seconds=30)
 SOLCAST_MAX_STARTUP_RETRIES = 3
@@ -1169,11 +1173,35 @@ class LocalShiftCoordinator:
             int(parts[0]), int(parts[1]), int(parts[2]) if len(parts) > 2 else 0
         )
 
-    async def async_clear_historical_cache(self) -> None:
-        """Clear historical load cache to force forecast refresh."""
-        if self._computation_engine is not None:
-            self._computation_engine.clear_historical_cache()
-            _LOGGER.info("Historical load cache cleared")
+    async def async_refresh_historical_cache(self) -> bool:
+        """Re-read the load history now (#1319).
+
+        The old profile stays in place until the new one has loaded, so no plan
+        is ever built without one. Returns False if the read failed or came
+        back too short, or did not finish within HISTORY_REREAD_TIMEOUT.
+        """
+        if self._computation_engine is None:
+            return False
+        try:
+            # A timeout cancels the wait and releases the fetcher's lock; the
+            # recorder's own thread runs on and its result is dropped.
+            async with asyncio.timeout(HISTORY_REREAD_TIMEOUT):
+                loaded = await self._computation_engine.async_refresh_historical_load(
+                    self.get_entity_id(CONF_TESLEMETRY_LOAD_POWER)
+                )
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Load history re-read failed", exc_info=True)
+            return False
+        if not loaded:
+            _LOGGER.warning("Load history re-read gave too little data")
+        return loaded
+
+    @property
+    def has_load_history(self) -> bool:
+        """Whether a load profile is cached now."""
+        return bool(
+            self._computation_engine and self._computation_engine._historical_load_cache
+        )
 
     async def _refresh_weather_forecast(self) -> None:
         """Refresh temperature forecast from weather entity."""

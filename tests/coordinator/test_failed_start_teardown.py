@@ -13,6 +13,7 @@ late step of the start made to raise.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -45,6 +46,8 @@ class TestFailedStartTeardown:
         hass = coordinator.hass
         entry = coordinator.entry
         hass.config_entries.async_forward_entry_setups = AsyncMock()
+        # The cleanup runs as a task.
+        hass.async_create_task = lambda coro, *args: asyncio.ensure_future(coro)
         stop_unsub = MagicMock()
         hass.bus.async_listen_once = MagicMock(return_value=stop_unsub)
         store = MagicMock()

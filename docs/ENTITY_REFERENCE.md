@@ -1847,9 +1847,9 @@ State: self_consumption
 
 ### 1. button.localshift_update_forecast
 
-**Action:** Force forecast update and clear historical load cache.
+**Action:** Re-read the load history and update the forecast.
 
-**Effect:** Clears the historical load cache and triggers a forecast regeneration
+**Effect:** Reads the load history again (waiting up to 60 seconds), then regenerates the forecast. The old load profile stays in use until the new one has loaded. If the read fails, times out or returns too little data, the forecast is still updated and the press reports an error, so an automation calling `button.press` stops there unless it sets `continue_on_error`.
 
 **Use Case:** Manually refresh forecast data after external changes or for debugging.
 

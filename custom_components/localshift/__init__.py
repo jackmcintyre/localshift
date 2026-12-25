@@ -6,10 +6,13 @@ solar forecasts, and demand window timing.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_platform
 
 from .bookings import async_register_services, async_unregister_services
 from .const import DOMAIN, PLATFORMS, SWITCH_SPIKE_DISCHARGE_ENABLED
@@ -19,6 +22,9 @@ from .switch import SWITCH_STATE_PREFIX
 _LOGGER = logging.getLogger(__name__)
 
 type LocalShiftConfigEntry = ConfigEntry[LocalShiftCoordinator]
+
+# How long a failed setup waits for its own cleanup, and again after a cancel.
+CLEANUP_GRACE_SECONDS = 10.0
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -50,25 +56,65 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -
     entry.runtime_data = coordinator
 
     # Start listening to external entities. Home Assistant does not unload an
-    # entry whose setup raised, so a failed start must drop its own shutdown
-    # listener and timers, or they outlive it and race the next setup's
-    # coordinator (Issue #1148).
+    # entry whose setup raised or was cancelled, so any failure from here must
+    # drop the coordinator's own shutdown listener and timers, or they keep
+    # commanding the battery and race the next setup's coordinator (Issues
+    # #1148, #1314).
+    # Home Assistant keeps unloaded platforms in this list, so note the old ones.
+    old_platforms = list(entity_platform.async_get_platforms(hass, DOMAIN))
     try:
         await coordinator.async_start()
-    except Exception:
+
+        # Forward setup to all platforms
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+        async_register_services(hass)
+    except BaseException:
         coordinator.stop_listening()
+        # Its own task, so that a second cancel (a shutdown on top of a setup
+        # timeout) does not cut the cleanup short. It is waited for, so that a
+        # reload does not normally start beside it, but only up to the limit.
+        cleanup = hass.async_create_task(
+            _async_discard_partial_setup(hass, entry, old_platforms),
+            "localshift_discard_partial_setup",
+        )
+        try:
+            await asyncio.wait({cleanup}, timeout=CLEANUP_GRACE_SECONDS)
+        except asyncio.CancelledError:
+            await asyncio.wait({cleanup}, timeout=CLEANUP_GRACE_SECONDS)
+            raise
         raise
-
-    # Forward setup to all platforms
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    async_register_services(hass)
 
     # Listen for options updates
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     _LOGGER.info("LocalShift integration set up successfully")
     return True
+
+
+async def _async_discard_partial_setup(
+    hass: HomeAssistant,
+    entry: LocalShiftConfigEntry,
+    old_platforms: list[entity_platform.EntityPlatform],
+) -> None:
+    """Remove what a failed setup left behind, so the next one can succeed.
+
+    A platform still registered would refuse to be set up again. Only the
+    platforms this setup registered are unloaded: Home Assistant logs a
+    traceback for unloading any other. Errors are swallowed, as the caller
+    re-raises the failure that matters.
+    """
+    registered = [
+        platform.domain
+        for platform in entity_platform.async_get_platforms(hass, DOMAIN)
+        if platform.config_entry is entry and platform not in old_platforms
+    ]
+    for platform in registered:
+        with contextlib.suppress(Exception):
+            await hass.config_entries.async_forward_entry_unload(entry, platform)
+    with contextlib.suppress(Exception):
+        if not hass.config_entries.async_loaded_entries(DOMAIN):
+            async_unregister_services(hass)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LocalShiftConfigEntry) -> bool:

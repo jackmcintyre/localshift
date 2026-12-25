@@ -6,6 +6,7 @@ Issue #660: Add missing platform entity tests (0% coverage)
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.localshift.button import (
     BUTTON_ICONS,
@@ -24,7 +25,7 @@ from custom_components.localshift.const import DOMAIN
 def mock_coordinator():
     """Create a mock coordinator with required methods."""
     coordinator = MagicMock()
-    coordinator.async_clear_historical_cache = AsyncMock()
+    coordinator.async_refresh_historical_cache = AsyncMock()
     coordinator.async_evaluate_state_machine = AsyncMock()
     coordinator._notification_service = None
     coordinator.data = MagicMock()
@@ -109,7 +110,7 @@ class TestUpdateForecastButton:
 
         await button.async_press()
 
-        mock_coordinator.async_clear_historical_cache.assert_awaited_once()
+        mock_coordinator.async_refresh_historical_cache.assert_awaited_once()
         mock_coordinator.async_evaluate_state_machine.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -306,3 +307,38 @@ class TestAsyncSetupEntry:
 
         button_classes = [type(b) for b in added_entities]
         assert ResetLearningDataButton in button_classes
+
+
+async def test_update_forecast_evaluates_after_the_history_is_in(
+    mock_coordinator, mock_entry
+):
+    order = []
+    mock_coordinator.async_refresh_historical_cache.side_effect = lambda: (
+        order.append("history") or True
+    )
+    mock_coordinator.async_evaluate_state_machine.side_effect = lambda: order.append(
+        "evaluate"
+    )
+
+    await UpdateForecastButton(mock_coordinator, mock_entry).async_press()
+
+    assert order == ["history", "evaluate"]
+
+
+@pytest.mark.parametrize(
+    ("has_history", "says"),
+    [(True, "earlier load profile is still in use"), (False, "no load profile yet")],
+)
+async def test_update_forecast_tells_the_user_when_the_history_read_failed(
+    mock_coordinator, mock_entry, has_history, says
+):
+    mock_coordinator.has_load_history = has_history
+    mock_coordinator.async_refresh_historical_cache.return_value = False
+    notify = mock_coordinator._notification_service = MagicMock()
+    notify.send_manual_action_notification = AsyncMock()
+
+    with pytest.raises(HomeAssistantError, match=f"could not be re-read. .*{says}"):
+        await UpdateForecastButton(mock_coordinator, mock_entry).async_press()
+
+    mock_coordinator.async_evaluate_state_machine.assert_awaited_once()
+    notify.send_manual_action_notification.assert_not_awaited()

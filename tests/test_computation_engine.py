@@ -6,7 +6,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.localshift.computation_engine import BatteryMode
+from custom_components.localshift.computation_engine import (
+    BatteryMode,
+    ComputationEngine,
+)
 from custom_components.localshift.const import (
     CONF_AWAY_ENTITY,
     CONF_STALE_SOLAR_CONFIDENCE_CEILING,
@@ -1873,3 +1876,16 @@ class TestRestoredDwEntryRecord:
         assert coordinator_data.dw_entry_actual_soc_pct is None
         assert coordinator_data.dw_entry_actual_date is None
         assert caplog.text.count("entry SOC not recorded") == 1
+
+
+async def test_refresh_historical_load_delegates_and_reports():
+    engine = ComputationEngine.__new__(ComputationEngine)
+    engine._history_fetcher = MagicMock()
+    engine._history_fetcher.async_refresh_historical_load = AsyncMock(
+        return_value=False
+    )
+
+    assert await engine.async_refresh_historical_load("sensor.load") is False
+    engine._history_fetcher.async_refresh_historical_load.assert_awaited_once_with(
+        "sensor.load"
+    )
