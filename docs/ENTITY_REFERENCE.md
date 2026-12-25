@@ -677,7 +677,7 @@ Added in Issue #94 to provide a simple status indicator for dashboards.
 | Status | Meaning |
 |--------|---------|
 | `ok` | All required entities are available |
-| `degraded` | Some optional entities unavailable |
+| `degraded` | A non-required input needs attention (see `warnings`) |
 | `error` | Required entities are missing, unavailable, `unknown` or hold an invalid value |
 
 **Example Data:**
@@ -695,6 +695,15 @@ Attributes:
   synthetic_slot_degraded: false
   synthetic_slot_health: {rate: 0.0, degraded: false, sample_count: 12, consecutive_above: 0, consecutive_below: 12, last_sample_at: 2026-02-26T09:08:10+11:00}
 ```
+
+**Weather feed (Issue #1408):** when a configured weather entity has been
+missing, `unavailable` or `unknown` for 6 hours in a row, the status is
+`degraded` and `warnings` says that load and solar forecasts may be missing
+their weather adjustment (`message` gives only a count when there are several
+warnings, and only the errors when there is an error). Any readable value clears
+it. The 6 hours start again when the weather entity is changed, Home Assistant
+restarts or the integration reloads. A weather entity that has a state but no
+temperature or forecast never warns. It never holds automation.
 
 **Synthetic slot-0 rate (Issue #956):** `engine/slot_schedule.py` prices slot 0
 ("now") synthetically whenever no entry from the configured
@@ -1770,7 +1779,7 @@ State: 30.0
 | Default | 1 kWh |
 | Unit | kWh |
 
-**How it works:** `sensor.localshift_load_shift_signal` reads `REDUCE_LOAD` in the window only when `window_spare_kwh` is under this margin, else `HOLD`. A higher margin backs off earlier and more often; 0 backs off only once the plan shows an actual shortfall. See `docs/LOAD_SHIFTING_GUIDE.md`.
+**How it works:** `sensor.localshift_load_shift_signal` reads `REDUCE_LOAD` in the window only when `window_spare_kwh` is under this margin, else `HOLD`. A higher margin backs off earlier and more often; 0 backs off only once the signal's estimate shows an actual shortfall. See `docs/LOAD_SHIFTING_GUIDE.md`.
 
 **Example Data:**
 ```
