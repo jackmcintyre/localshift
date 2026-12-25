@@ -19,8 +19,10 @@ from ..const import (
     CONF_BATTERY_TARGET,
     CONF_CHEAP_PRICE_PERCENTILE,
     CONF_COMPARISON_MODE,
+    CONF_DEMAND_RATE,
     CONF_DEMAND_WINDOW_END,
     CONF_DEMAND_WINDOW_START,
+    CONF_GRID_IMPORT_METER,
     CONF_MANUAL_OVERRIDE_TIMEOUT,
     CONF_MAX_PRECHARGE_PRICE,
     CONF_MIN_CYCLE_SAVING,
@@ -70,6 +72,7 @@ from ..const import (
 from ..pricing import PRICING_SOURCE_AMBER_EXPRESS
 from .schemas import (
     build_away_entity_schema,
+    build_demand_peak_schema,
     build_pricing_schema,
     build_pricing_source_schema,
     build_solcast_schema,
@@ -524,6 +527,10 @@ class LocalShiftOptionsFlow(OptionsFlow):
             merged_options[CONF_AWAY_ENTITY] = user_input.get(
                 CONF_AWAY_ENTITY, DEFAULT_AWAY_ENTITY
             )
+            # Same for the demand peak meter and rate, which have no default.
+            for key in (CONF_GRID_IMPORT_METER, CONF_DEMAND_RATE):
+                if key not in user_input:
+                    merged_options.pop(key, None)
             return self.async_create_entry(data=merged_options)
 
         current = self.config_entry.options
@@ -533,6 +540,8 @@ class LocalShiftOptionsFlow(OptionsFlow):
             step_id="settings",
             data_schema=self._build_settings_schema(
                 {
+                    # Demand peak sensor (issue #1419)
+                    **current,
                     CONF_NOTIFY_SERVICE: current_notify,
                     CONF_DEMAND_WINDOW_START: current.get(
                         CONF_DEMAND_WINDOW_START,
@@ -700,6 +709,7 @@ class LocalShiftOptionsFlow(OptionsFlow):
         settings_fields.update(
             build_away_entity_schema(values.get(CONF_AWAY_ENTITY)).schema
         )
+        settings_fields.update(build_demand_peak_schema(values).schema)
 
         return vol.Schema(settings_fields)
 

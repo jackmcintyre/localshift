@@ -107,7 +107,10 @@
           "manual_override_timeout": "Manual Override Timeout",
           "weather_entity": "Weather Entity",
           "optimization_mode": "Optimization Mode",
-          "away_entity": "Away Entity"
+          "away_entity": "Away Entity",
+          "grid_import_meter": "Grid Import Meter",
+          "demand_rate": "Demand Rate",
+          "billing_reset_day": "Billing Reset Day"
         },
         "data_description": {
           "notify_service": "Where to send LocalShift notifications (e.g., mobile app, email)",
@@ -116,7 +119,10 @@
           "manual_override_timeout": "Hours before manual mode automatically returns to automation (0 = never)",
           "weather_entity": "Optional: Weather entity for solar forecast correlation",
           "optimization_mode": "Optimizer strategy: Self Consumption maximizes solar use; Arbitrage minimizes total cost",
-          "away_entity": "Optional: an on/off entity that is on while the house is empty (e.g. input_boolean.holiday_mode). Leave blank to disable."
+          "away_entity": "Optional: an on/off entity that is on while the house is empty (e.g. input_boolean.holiday_mode). Leave blank to disable.",
+          "grid_import_meter": "Optional: the cumulative grid import energy sensor, used by the Demand Peak sensor. Leave blank to leave that sensor unknown.",
+          "demand_rate": "Optional: demand charge in cents per kW per day. With no rate no cost is shown. The estimate has not been checked against a bill.",
+          "billing_reset_day": "Day of the month the bill starts again (the month's last day when the month is shorter). Check it against your bill."
         }
       }
     }

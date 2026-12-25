@@ -200,6 +200,13 @@ DEFAULT_WEATHER_LEARNING_ENABLED = True
 # Manual override auto-clear timeout
 CONF_MANUAL_OVERRIDE_TIMEOUT = "manual_override_timeout"
 
+# Demand peak sensor (issue #1419). The meter and the rate have no default:
+# with no meter the sensor is unknown, and with no rate no cost is shown.
+CONF_GRID_IMPORT_METER = "grid_import_meter"  # cumulative grid import energy
+CONF_DEMAND_RATE = "demand_rate"  # cents per kW per day
+CONF_BILLING_RESET_DAY = "billing_reset_day"  # day of month the bill restarts
+DEFAULT_BILLING_RESET_DAY = 1
+
 # Pricing data source defaults (Issue #300)
 DEFAULT_PRICING_DATA_SOURCE = PRICING_SOURCE_AMBER
 DEFAULT_COMPARISON_MODE = COMPARISON_MODE_DISABLED
