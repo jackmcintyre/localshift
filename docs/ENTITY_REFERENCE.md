@@ -4,11 +4,11 @@ Complete reference for all Home Assistant entities provided by the LocalShift in
 
 ## Overview
 
-The integration creates **74 entities** grouped under a single "LocalShift" device:
+The integration creates **75 entities** grouped under a single "LocalShift" device:
 
 | Category | Count | Entity Type |
 |----------|-------|-------------|
-| Sensors | 33 | `sensor` |
+| Sensors | 34 | `sensor` |
 | Binary Sensors | 12 | `binary_sensor` |
 | Switches | 10 | `switch` |
 | Numbers | 15 | `number` |
@@ -206,6 +206,7 @@ user-facing entities with no category and appear on the main device card.
 | `sensor.localshift_cost_electricity_net` | `localshift_cost_electricity_net` | `sensor` | — |
 | `sensor.localshift_decision_lag` | `localshift_decision_lag` | `sensor` | diagnostic |
 | `sensor.localshift_decision_log` | `localshift_decision_log` | `sensor` | diagnostic |
+| `sensor.localshift_demand_peak` | `localshift_demand_peak` | `sensor` | — |
 | `sensor.localshift_entity_health` | `localshift_entity_health` | `sensor` | diagnostic |
 | `sensor.localshift_excess_solar` | `localshift_excess_solar_kwh` | `sensor` | — |
 | `sensor.localshift_forecast_accuracy` | `localshift_forecast_accuracy` | `sensor` | diagnostic |
@@ -1172,6 +1173,101 @@ Attributes:
 ```
 
 **Icon:** `mdi:source-commit`
+
+---
+
+### 30. sensor.localshift_demand_peak
+
+**Purpose:** This billing month's highest half-hour of grid import inside the
+demand window: the half-hour a demand charge is set by. Read-only: it does not
+affect planning, battery commands or the load shift signal.
+
+**State:** average kW of that half-hour (its kWh times two). `unknown` when no
+meter is configured, and until a demand-window half-hour of the billing period
+has finished (all month, if Amber marks no demand window that month).
+
+**Settings** (options flow, Settings):
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| Grid Import Meter | none | A cumulative grid import energy sensor (Wh, kWh, MWh or another energy unit). It may reset daily. Changing it starts the count again. |
+| Demand Rate | none | Cents per kW per day. With no rate no cost is shown. |
+| Billing Reset Day | 1 | Day of the month the bill starts again; the month's last day when the month is shorter. |
+
+**Attributes:**
+
+| Attribute | Meaning |
+|-----------|---------|
+| `half_hour_start` | When the peak half-hour began (:00 or :30, local ISO time) |
+| `estimated_cost` | Present only with a rate set: peak kW x rate (cents per kW per day) x days in the billing period / 100, in your currency's main unit. **Neither this formula, the rate nor the reset day has been checked against a bill.** |
+| `billing_period_start` | First day of the period the peak belongs to |
+| `incomplete_half_hours` | Demand-window half-hours of this period whose energy could not be pinned down (restart, meter unavailable, meter reset or fault). They never set the peak |
+| `peak_is_lower_bound` | `true` when any such half-hour exists, or counting began after the period did: a higher half-hour may have been missed |
+| `tracking_since` | When counting began. Half-hours before it are not included. Moving the reset day can start it again |
+| `meter_delay_seconds` | How far behind the meter is taken to run |
+| `meter_entity` | The configured meter, or null (with no meter this is the only attribute) |
+
+**Which half-hours count.** Those where Amber's demand window flag (the
+forecast interval covering now) was on for most of it. When the flag was not
+readable at all, the configured demand window decides: the half-hour counts
+when more than half of it is inside. Amber's flag is read even with the "Demand
+Window From Amber" switch off (that switch steers planning; this sensor follows
+billing), and the "Demand Window Block" switch changes nothing here either.
+
+**Late meters.** Cloud-fed meters report a few minutes after the energy was
+used. The delay is taken as half of the meter's own measured report interval
+(150 s for a meter reporting every five minutes, close to zero for one
+reporting every few seconds), and the meter is read at each half-hour mark plus
+that delay, interpolating between reports. A half-hour's figure therefore
+appears a few minutes after it ends. It is an estimate: with a five-minute
+meter it is usually within about 0.2 kW, and can be out by about 1 kW when a
+large load switches close to a half-hour mark or the meter misses reports for
+10 to 15 minutes. A meter that reports exact readings, but only every few
+minutes, would be read too late by half that interval. A meter that counts in
+1 kWh steps can be out by 2 kW.
+
+**Assumption.** A meter that stays available and reports no change has imported
+nothing. If a jump later shows otherwise, the half-hours it spans are recounted
+as incomplete. The exception is a first step of up to 0.5 kWh after such a
+silence, from a meter watched throughout and already seen to report changes less
+than 15 minutes apart: it is read as a load that has just begun. If that energy
+in fact built up over the silence, one half-hour is up to 1 kW too high and
+earlier ones up to 1 kW too low, with nothing marked.
+
+**Meter faults.** A step down, a rise faster than 80 kW (more than a 100 A
+three-phase supply can carry) and a jump straight back within 6 hours of a step
+down are not counted as import: the half-hours they touch are incomplete. On a
+meter without `last_reset` its daily restart is a step down, so a load in the
+next 6 hours that passes the old total in one step can leave that half-hour
+incomplete. After more
+than 15 minutes without a report, an unchanged value (often an old one restored
+after a restart) is not believed until it has held for 15 minutes more.
+
+Two faults cannot be told from real use. A frozen meter that keeps re-reporting
+one value, then catches up, puts the whole catch-up into one half-hour. A value
+that is too high, but within the 80 kW limit, can set the peak before the meter
+corrects itself. Both read high.
+
+The peak and the half-hour in progress are stored and survive restarts and
+reloads. A half-hour is lost when its start or end falls in a gap of more than
+15 minutes between meter reports with energy used in it, apart from the small
+first step above.
+
+**Example Data:**
+```
+State: 3.2
+Attributes:
+  half_hour_start: 2026-01-15T17:30:00+11:00
+  estimated_cost: 19.84
+  billing_period_start: 2026-01-01
+  incomplete_half_hours: 0
+  peak_is_lower_bound: false
+  tracking_since: 2025-12-18T09:12:04+11:00
+  meter_delay_seconds: 150
+  meter_entity: sensor.my_home_grid_imported
+```
+
+**Icon:** `mdi:transmission-tower-import`
 
 ---
 

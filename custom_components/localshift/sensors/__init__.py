@@ -4,6 +4,7 @@ from .base import LocalShiftSensorBase
 from .bookings import BookingsSensor
 from .build import BuildSensor
 from .cloud_event import CloudEventSensor
+from .demand import DemandPeakSensor
 from .forecast import (
     DecisionLogSensor,
     ForecastDiagnosticsSensor,
@@ -53,6 +54,7 @@ __all__ = [
     "BookingsSensor",
     "BuildSensor",
     "CloudEventSensor",
+    "DemandPeakSensor",
     # Pricing
     "EffectiveCheapPriceSensor",
     "CheapChargeStopPriceSensor",

@@ -9,6 +9,7 @@ from .sensors import (
     ComparisonResultSensor,
     DecisionLagSensor,
     DecisionLogSensor,
+    DemandPeakSensor,
     EffectiveCheapPriceSensor,
     EntityHealthSensor,
     ExcessSolarSensor,
@@ -77,6 +78,8 @@ __all__ = [
     "BuildSensor",
     # Deferrable-load bookings (Issue #1237)
     "BookingsSensor",
+    # Month's demand peak (Issue #1419)
+    "DemandPeakSensor",
 ]
 
 
@@ -135,6 +138,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         BuildSensor(coordinator, entry),
         # Deferrable-load bookings (Issue #1237)
         BookingsSensor(coordinator, entry),
+        # Month's demand peak (Issue #1419)
+        DemandPeakSensor(coordinator, entry),
     ]
 
     async_add_entities(entities)

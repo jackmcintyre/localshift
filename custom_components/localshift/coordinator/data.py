@@ -136,6 +136,8 @@ class CoordinatorData:
     prices_available: bool = (
         True  # False when price entities are unavailable (Issue #330)
     )
+    # Which price feeds have stopped updating and since when (#1405); None if none.
+    price_stale_reason: str | None = None
     general_forecast: list[ForecastSlot] = field(default_factory=list)
     feed_in_forecast: list[ForecastSlot] = field(default_factory=list)
     solcast_today: list[dict[str, Any]] = field(default_factory=list)

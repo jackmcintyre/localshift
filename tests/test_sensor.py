@@ -30,7 +30,7 @@ class TestSensorAsyncSetup:
 
         mock_async_add_entities.assert_called_once()
         entities = mock_async_add_entities.call_args[0][0]
-        assert len(entities) == 33  # +1: bookings sensor (#1237)
+        assert len(entities) == 34  # +1: demand peak sensor (#1419)
         assert any(
             type(entity).__name__ == "LoadDeviationSensor" for entity in entities
         )

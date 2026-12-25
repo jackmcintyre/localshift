@@ -15,7 +15,10 @@ from ..const import (
     COMPARISON_MODE_DISABLED,
     COMPARISON_MODE_ENABLED,
     CONF_AWAY_ENTITY,
+    CONF_BILLING_RESET_DAY,
     CONF_COMPARISON_MODE,
+    CONF_DEMAND_RATE,
+    CONF_GRID_IMPORT_METER,
     CONF_NOTIFY_SERVICE,
     CONF_PRICING_DATA_SOURCE,
     CONF_PRICING_FEED_IN_FORECAST,
@@ -33,6 +36,7 @@ from ..const import (
     CONF_TESLEMETRY_SOC,
     CONF_TESLEMETRY_SOLAR_POWER,
     CONF_WEATHER_ENTITY,
+    DEFAULT_BILLING_RESET_DAY,
     DEFAULT_COMPARISON_MODE,
     DEFAULT_ENTITY_IDS,
     DEFAULT_PRICING_DATA_SOURCE,
@@ -236,6 +240,52 @@ def build_away_entity_schema(current: str | None = None) -> vol.Schema:
         vol.Optional(CONF_AWAY_ENTITY, description=description): (
             selector.EntitySelector(selector.EntitySelectorConfig())
         )
+    })
+
+
+def build_demand_peak_schema(current: dict[str, Any]) -> vol.Schema:
+    """Build the schema fragment for the demand peak sensor (issue #1419).
+
+    The meter and the rate are optional with no default, so both can be left
+    blank or cleared; stored values are offered back as ``suggested_value``.
+
+    Args:
+        current: Current options
+
+    Returns:
+        Voluptuous schema with the meter, rate and billing reset day
+
+    """
+
+    def suggested(key: str) -> dict[str, Any] | None:
+        value = current.get(key)
+        return {"suggested_value": value} if value not in (None, "") else None
+
+    return vol.Schema({
+        vol.Optional(
+            CONF_GRID_IMPORT_METER, description=suggested(CONF_GRID_IMPORT_METER)
+        ): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="sensor", device_class="energy")
+        ),
+        vol.Optional(
+            CONF_DEMAND_RATE, description=suggested(CONF_DEMAND_RATE)
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0,
+                max=1000,
+                step=0.01,
+                unit_of_measurement="c/kW/day",
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        ),
+        vol.Required(
+            CONF_BILLING_RESET_DAY,
+            default=current.get(CONF_BILLING_RESET_DAY, DEFAULT_BILLING_RESET_DAY),
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=1, max=31, step=1, mode=selector.NumberSelectorMode.BOX
+            )
+        ),
     })
 
 

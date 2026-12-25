@@ -296,6 +296,22 @@ Interfaces with Tesla Powerwall via Teslemetry:
 - Reads Powerwall state
 - Handles rate limiting and retries
 
+### Stale price feed
+
+A feed can stop updating while its price entity stays available. The state reader judges each price by the `end_time` of the newest interval the feed has confirmed (`estimate` not true): too far behind the clock makes `prices_available` False, so the readiness gate falls back as for an unavailable price, and readiness names the price and since when. The price value plays no part, so a flat price never trips it.
+
+The limit is 15 minutes, or the interval length plus 10 minutes where that is longer (40 minutes on a 30-minute site, where a price is final only near the end of its interval). The length comes from the `start_time` and `end_time` of the newest accepted interval. Until a feed has confirmed one price since start, estimates count too, so a site whose prices never lock is not held stale for good.
+
+Limits:
+
+- An entity without a usable, timezone-aware `end_time` is not checked, and one reading without it clears what was remembered. No known source does this.
+- Once a price has been confirmed, a source that publishes only estimates for longer than the limit is treated as stale.
+- The 30-minute behaviour comes from Amber's API spec, not from a live site.
+- On a 30-minute site the 40-minute limit leaves no room for a missed lock: one counts as stale for a while, even after the feed is back.
+- If Amber Express's confirmation timeout is as long as the interval, a held price keeps advancing, so a reload during an outage can hide the stuck feed.
+
+Two older signals stay and only report: the dispatcher warns and re-evaluates when the general price has not changed for its threshold, and entity health marks a price "stale" (degraded) after 10 minutes without an update. Neither stops a decision.
+
 ## Data Flow
 
 ```
@@ -398,6 +414,14 @@ analysis, contextual adjustment, counterfactual scoring — was retired in
 September 2026 after it produced no measurable gain. See
 [LEARNING_SYSTEM.md](LEARNING_SYSTEM.md) for the evidence and for what would
 have to be true to bring it back.
+
+## Demand Peak (read-only)
+
+`sensor.localshift_demand_peak` sits outside the coordinator tick. The sensor
+(`sensors/demand.py`) runs on its own one-minute timer, reads the configured
+grid import meter and the current forecast interval's demand flag, and keeps
+its own Store. The calculation (`utils/demand_peak.py`) has no Home Assistant
+calls. Nothing in planning or battery control reads it.
 
 ## Related Documentation
 
