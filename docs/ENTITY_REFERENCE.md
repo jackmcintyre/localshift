@@ -4,12 +4,12 @@ Complete reference for all Home Assistant entities provided by the LocalShift in
 
 ## Overview
 
-The integration creates **74 entities** grouped under a single "LocalShift" device:
+The integration creates **75 entities** grouped under a single "LocalShift" device:
 
 | Category | Count | Entity Type |
 |----------|-------|-------------|
 | Sensors | 34 | `sensor` |
-| Binary Sensors | 11 | `binary_sensor` |
+| Binary Sensors | 12 | `binary_sensor` |
 | Switches | 10 | `switch` |
 | Numbers | 15 | `number` |
 | Selects | 2 | `select` |
@@ -168,6 +168,7 @@ user-facing entities with no category and appear on the main device card.
 | Entity ID | Unique ID | Platform | Category |
 |-----------|-----------|----------|----------|
 | `binary_sensor.localshift_amber_demand_window` | `localshift_amber_demand_window` | `binary_sensor` | — |
+| `binary_sensor.localshift_battery_not_following` | `localshift_battery_not_following` | `binary_sensor` | — |
 | `binary_sensor.localshift_charge_boost` | `localshift_charge_boost` | `binary_sensor` | — |
 | `binary_sensor.localshift_charge_boost_needed` | `localshift_charge_boost_needed` | `binary_sensor` | — |
 | `binary_sensor.localshift_charge_forced` | `localshift_charge_forced` | `binary_sensor` | — |
@@ -1059,6 +1060,7 @@ Attributes:
 - `solve_status` - Status of optimizer solve
 
 **Attributes (new):**
+- `battery_not_following` - Why the battery is not (`self_draining`), or may not be (`storm_watch`), following the plan. Present only while something is detected. See `binary_sensor.localshift_battery_not_following`. The state stays `success`, which only says the optimizer run finished; the icon changes to mdi:alert-outline while this is set
 - `peak_soc_pct` - Maximum SOC projected in the plan
 - `dw_entry_soc_pct` - SOC at demand window entry (null if no DW)
 - `dw_entry_solar_only_soc_pct` - SOC (%) entering the demand window on solar alone with no grid charging, from the raw forecast (Issue #1273). Null if no DW. `dw_entry_soc_pct` is the plan's own figure (grid charging included, raw solar), so it can read higher than the battery will actually reach
@@ -1446,6 +1448,30 @@ State: on
 ```
 
 **Icon:** Dynamic (clock-alert when on, clock-check when off)
+
+---
+
+### 12. binary_sensor.localshift_battery_not_following
+
+**Purpose:** Says when the battery is, or may be, not doing what it was set to, so a healthy-looking optimizer run is not read as a plan being followed (issues #1277, #1418).
+
+**Report only.** LocalShift plans and commands exactly as it did before while this is on, and writes nothing to the Powerwall because of it. It sends no notification.
+
+**State:** `on` (device class `problem`) while either condition holds:
+
+| `reason` | Condition |
+|----------|-----------|
+| `self_draining` | The battery is discharging more than 1 kW and the site is exporting more than 1 kW while the export setting is `pv_only` or `never`, with operation mode and export setting unchanged for 10 minutes, for 3 minutes. LocalShift's own exports set `battery_ok`, so they do not count. Once on, it stays on through a mode change while the battery keeps draining |
+| `storm_watch` | Tesla Storm Watch is active. Tesla says the Powerwall charges to maximum capacity and Storm Watch remains active until the weather event ends, and that you can opt out of a storm in the Tesla app ([Tesla Storm Watch](https://www.tesla.com/en_au/support/energy/powerwall/mobile-app/storm-watch), as cited on issue #1418, 24 Dec 2026). Storm Watch does not prove the battery is not following, only that it may not be. It takes priority over `self_draining` |
+
+It turns `off` once neither condition has been seen for 5 minutes. A reading that is unavailable or stale is never treated as a problem. It is checked once a minute, so a drain shorter than about 4 minutes can be missed, and it starts `off` after a restart, so a drain already under way is reported about 13 minutes later.
+
+**Attributes:**
+- `reason` - `self_draining`, `storm_watch` or null
+- `since` - When the current `reason` started, or null
+- `description` - The same in a sentence
+
+**Not covered:** a battery that drains into the house without exporting, one that ignores a charge without discharging, and one that sits idle while solar is exported.
 
 ---
 

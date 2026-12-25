@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 
 from homeassistant.core import Event, callback
 
+from ..state.not_following import NotFollowingDetector
+
 if TYPE_CHECKING:  # pragma: no cover
     from .coordinator import LocalShiftCoordinator
 
@@ -53,6 +55,8 @@ class TickScheduler:
             coordinator: Parent coordinator instance
         """
         self._coordinator = coordinator
+        self._not_following = NotFollowingDetector()
+        self._not_following_failed = False
 
         # Solar energy tracking for backfill (Issue #513)
         # Moved from coordinator — only TickScheduler reads/writes these
@@ -93,6 +97,15 @@ class TickScheduler:
 
         # Cost accumulation uses the raw state we just read (sync, no lock needed)
         self._accumulate_costs()
+
+        # #1277/#1418: report only. The evaluation dispatched below tells the
+        # entities, and a fault here must not cost that evaluation.
+        try:
+            self._not_following.update(self._coordinator.data, now)
+        except Exception:  # noqa: BLE001
+            if not self._not_following_failed:
+                self._not_following_failed = True
+                _LOGGER.exception("Checking whether the battery is following failed")
 
         # Skip evaluation dispatch during startup grace period
         if self._is_in_startup_grace(now):
