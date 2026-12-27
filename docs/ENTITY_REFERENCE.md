@@ -479,6 +479,8 @@ Attributes:
   sell_prices: [...96 slots...]
 ```
 
+`buy_prices` and `sell_prices` are not recorded to history (`_unrecorded_attributes`).
+
 ---
 
 ### 10. sensor.localshift_optimizer_plan_grid
@@ -776,6 +778,8 @@ Attributes:
   decisions: [...last 20 decisions...]
 ```
 
+`decisions` is not recorded to history (#1317): twenty records are over the recorder's 16,384-byte limit.
+
 ---
 
 
@@ -1003,7 +1007,7 @@ Attributes:
 
 **Note:** Phase 5 (#447) renamed from `sensor.localshift_optimizer_shadow_plan`. DP optimizer is now the active planner.
 
-**Recorder Note (#467):** The `decisions` attribute is excluded from database recording because it can exceed 26KB (larger than the 16KB recorder limit). The attribute remains available in real-time for dashboard charts, but historical queries will not include it. Other attributes (`enabled`, `success`, `total_slots`, `computed_at`) are recorded normally.
+**Recorder Note (#467):** The `decisions` attribute is excluded from database recording because it can exceed 26KB (larger than the 16KB recorder limit). The attribute remains available in real-time for dashboard charts, but historical queries will not include it. `computed_at` and `solar_confidence_avg` are not recorded either. Other attributes (`enabled`, `success`, `total_slots`) are recorded normally.
 
 **State:** One of: `computed`, `error`, `disabled`
 
@@ -1098,6 +1102,8 @@ Attributes:
   - `min_sell` - the sell price needed: the largest of `spike_floor`, `rebuy_price` / round-trip efficiency + `export_price_margin`, and `later_spike_sell`
   - `spike_floor`, `median_buy` - 4x the horizon's median buy price, and that median
   - `skip_debounce` - true when `exporting` is true and Amber has confirmed the sell price (`slot0_price.sell_estimate` false). The export start then skips the 2-minute export debounce. An estimate, or a price with no confirmation flag, never sets it
+
+`config_options`, `cycle_id` and `solve_time_seconds` are not recorded to history (`_unrecorded_attributes`); the rest are.
 
 **Icon:** Dynamic (mdi:check-circle-outline for success, mdi:alert-circle-outline for failed, mdi:minus-circle-outline for disabled)
 
