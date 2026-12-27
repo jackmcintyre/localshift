@@ -143,6 +143,13 @@ def test_lost_summary_attribute_fails_unless_allowed():
     assert _failed(_run(after=after, allow_removed_attrs={"cycle_id"})) == []
 
 
+def test_a_report_that_cleared_is_not_a_lost_attribute():
+    """#1277: the summary carries it only while the battery is not following."""
+    before = _dump()
+    before[dc.SUMMARY]["attributes"]["battery_not_following"] = "storm_watch"
+    assert _failed(_run(before=before)) == []
+
+
 def test_lost_plan_attribute_fails():
     after = _dump()
     del after[dc.PLAN]["attributes"]["decisions"]

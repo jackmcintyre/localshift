@@ -109,6 +109,10 @@ class CoordinatorData:
     # override detection distinguishes "no event" from "signal unavailable".
     grid_services_active: bool | None = None
     storm_watch_active: bool | None = None
+
+    # #1277/#1418: why the battery is not following, and since when. Report only.
+    battery_not_following_reason: str | None = None
+    battery_not_following_since: datetime | None = None
     general_price: float = 0.0
     feed_in_price: float = 0.0
     price_spike: bool = False

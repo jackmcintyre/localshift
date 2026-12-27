@@ -50,6 +50,7 @@ class Fixtures:
 
     def _make_mock_data(self):
         data = MagicMock()
+        data.battery_not_following_reason = None
         data.effective_cheap_price = 0.15
         data.cheap_charge_stop_price = 0.18
         data.solar_weighted_avg_fit = 0.05

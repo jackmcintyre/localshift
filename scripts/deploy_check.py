@@ -137,6 +137,8 @@ AUTOMATION = "switch.localshift_automation_enabled"
 DRY_RUN = "switch.localshift_dry_run"
 MODE = "select.localshift_optimization_mode"
 POWERWALL_SOC = "sensor.my_home_percentage_charged"
+# Published only while something is wrong (#1277), so gone is not lost.
+TRANSIENT_ATTRIBUTES = frozenset({"battery_not_following"})
 CHARGE_FORCED = "binary_sensor.localshift_charge_forced"
 BATTERY_MODE = "select.localshift_battery_mode"
 # Battery-mode options that mean a charge is commanded right now.
@@ -361,7 +363,10 @@ def check_attributes(
     checks = []
     for eid in (SUMMARY, PLAN):
         lost = sorted(
-            set(_attrs(before, eid)) - set(_attrs(after, eid)) - allow_removed
+            set(_attrs(before, eid))
+            - set(_attrs(after, eid))
+            - allow_removed
+            - TRANSIENT_ATTRIBUTES
         )
         checks.append(
             Check(

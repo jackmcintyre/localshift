@@ -388,6 +388,11 @@ LOCALSHIFT_ENTITY_CONFIG: dict[str, dict[str, Any]] = {
         "expected_type": bool,
         "staleness_minutes": 15,
     },
+    "binary_sensor.localshift_battery_not_following": {
+        "category": EntityCategory.REQUIRED,
+        "expected_type": bool,
+        "staleness_minutes": 15,
+    },
     "binary_sensor.localshift_tesla_override_active": {
         "category": EntityCategory.REQUIRED,
         "expected_type": bool,
