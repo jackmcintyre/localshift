@@ -36,17 +36,19 @@ WINDOW_LOAD_HALF_LIFE_HOURS = 1.0
 """Hours for the recent load's departure from the profile to halve (#1390)."""
 
 WINDOW_HOLD_REASON = "Demand window active - maintain current loads"
-WINDOW_COVERED_REASON = "Demand window active - the plan covers the window"
+WINDOW_COVERED_REASON = (
+    "Demand window active - enough battery for the window at the recent load"
+)
 
 WINDOW_SLOT_MINUTES = 15
-# The plan must stay under the margin this long before REDUCE_LOAD latches: one
+# The estimate must stay under the margin this long before REDUCE_LOAD latches: one
 # noisy reading, or several computes of the same input, must not hold the signal
 # for the rest of the window.
 WINDOW_CONFIRM_MINUTES = 10
 # A window end, or a shortfall first seen, further than this from now belongs to a
 # different window: the answer is unknown, not a walk (or a confirmation) across it.
 WINDOW_MAX_SPAN = timedelta(hours=12)
-WINDOW_CONFIRMING_REASON = "Demand window active - the plan looks short, confirming"
+WINDOW_CONFIRMING_REASON = "Demand window active - the estimate looks short, confirming"
 
 
 def window_spare_kwh(
@@ -633,8 +635,8 @@ class ExcessSolarEngine:
     ) -> tuple[str, float, int, str, str]:
         """REDUCE_LOAD or HOLD inside the demand window (#1390).
 
-        REDUCE_LOAD only when the plan leaves less than the margin above the floor
-        at the window's end, and then it stays until the window ends: a consumer's
+        REDUCE_LOAD only when the signal's own estimate leaves less than the margin
+        above the floor at the window's end, and then it stays until the window ends: a consumer's
         back-off removes the shortfall, and the signal must not flap back with it.
         An unknown answer is HOLD, which asks nothing of a consumer.
         """
@@ -645,7 +647,7 @@ class ExcessSolarEngine:
                 "REDUCE_LOAD",
                 -1.0,
                 max(1, int((latched_until - now).total_seconds() // 60)),
-                "Demand window active - the plan fell short; reducing until it ends",
+                "Demand window active - the estimate fell short; reducing until it ends",
                 "high",
             )
         data.load_shift_reduce_latched_until = None
