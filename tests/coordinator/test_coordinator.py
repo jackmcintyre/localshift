@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.localshift.const import BatteryMode
 from custom_components.localshift.coordinator import LocalShiftCoordinator
+from custom_components.localshift.coordinator import coordinator as coordinator_module
 
 
 @pytest.fixture
@@ -1612,3 +1613,52 @@ class TestRecomputeDecisionContract:
 
         state_machine.invalidate_decision_fingerprint.assert_called_once()
         state_machine.suppress_next_plan_charge_grant.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "outcome", [True, False, RuntimeError("recorder")], ids=["ok", "short", "raised"]
+)
+async def test_history_refresh_reports_whether_it_loaded(outcome):
+    coordinator = LocalShiftCoordinator.__new__(LocalShiftCoordinator)
+    coordinator.get_entity_id = MagicMock(return_value="sensor.load")
+    engine = coordinator._computation_engine = MagicMock()
+    engine.async_refresh_historical_load = AsyncMock(side_effect=[outcome])
+
+    assert await coordinator.async_refresh_historical_cache() is (outcome is True)
+    engine.clear_historical_cache.assert_not_called()
+
+
+async def test_a_stuck_history_read_times_out_and_frees_the_reader():
+    coordinator = LocalShiftCoordinator.__new__(LocalShiftCoordinator)
+    coordinator.get_entity_id = MagicMock(return_value="sensor.load")
+    engine = coordinator._computation_engine = MagicMock()
+    lock = asyncio.Lock()
+
+    async def stuck(entity_id):
+        async with lock:
+            await asyncio.Event().wait()
+
+    engine.async_refresh_historical_load = stuck
+
+    with patch.object(coordinator_module, "HISTORY_REREAD_TIMEOUT", 0.01):
+        refreshed = await asyncio.wait_for(
+            coordinator.async_refresh_historical_cache(), 2
+        )
+
+    assert refreshed is False
+    assert not lock.locked()
+
+
+@pytest.mark.parametrize(("cache", "expected"), [({}, False), ({0: 1.0}, True)])
+def test_has_load_history(cache, expected):
+    coordinator = LocalShiftCoordinator.__new__(LocalShiftCoordinator)
+    coordinator._computation_engine = MagicMock(_historical_load_cache=cache)
+
+    assert coordinator.has_load_history is expected
+
+
+async def test_history_refresh_without_an_engine_reports_failure():
+    coordinator = LocalShiftCoordinator.__new__(LocalShiftCoordinator)
+    coordinator._computation_engine = None
+
+    assert await coordinator.async_refresh_historical_cache() is False

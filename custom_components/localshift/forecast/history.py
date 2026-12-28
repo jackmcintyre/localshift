@@ -14,6 +14,7 @@ New in this patch (Issue #151):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import statistics
 from collections.abc import Mapping
@@ -104,6 +105,10 @@ from .load import AwayProfiles
 
 _LOGGER = logging.getLogger(__name__)
 
+# A statistics read takes seconds. One that has not returned by now is given up,
+# so it cannot hold the history lock, and every later read, until a reload.
+HISTORY_READ_TIMEOUT = 60.0
+
 
 class HistoryFetcher:
     """Fetches and caches historical load data from HA statistics.
@@ -126,6 +131,9 @@ class HistoryFetcher:
         """
         self.hass = hass
         self.entry = entry
+        # One history read at a time: a tick and the button must not overlap,
+        # and an older read must not land after a newer one (#1319).
+        self._history_lock = asyncio.Lock()
 
         # Historical load cache (combined hourly averages - backward compatibility)
         self._historical_load_cache: dict[int, float] = {}
@@ -167,6 +175,9 @@ class HistoryFetcher:
         self._recent_load_1hr_samples: int = 0
         self._recent_load_1hr_last_error: str = ""
 
+    def _away_entity(self) -> str | None:
+        return get_away_entity_id(self.entry)
+
     async def async_get_historical_hourly_averages(
         self, entity_id: str
     ) -> tuple[dict[int, float], dict[int, int], str]:
@@ -179,23 +190,39 @@ class HistoryFetcher:
 
         Returns: (hourly_avg_kw, sample_counts, source)
         """
-        now = dt_util.now()
-        today_str = now.strftime("%Y-%m-%d")
-        away = get_away_entity_id(self.entry)
-
-        # Check if cache is valid for today. The away entity is part of the
-        # key: changing or clearing the option must refetch, not serve a
-        # profile computed under the old (or no) mask.
-        if (
-            self._historical_load_cache_date == today_str
-            and self._historical_load_cache
-            and self._historical_load_cache_away_entity == away
-        ):
+        async with self._history_lock:
+            # Check if cache is valid for today. The away entity is part of
+            # the key: changing or clearing the option must refetch, not serve
+            # a profile computed under the old (or no) mask.
+            if not (
+                self._historical_load_cache_date == dt_util.now().strftime("%Y-%m-%d")
+                and self._historical_load_cache
+                and self._historical_load_cache_away_entity == self._away_entity()
+            ):
+                await self._async_load_history(entity_id)
             return (
                 self._historical_load_cache,
                 self._historical_load_sample_counts,
                 self._historical_load_source,
             )
+
+    async def async_refresh_historical_load(self, entity_id: str) -> bool:
+        """Read the history again now, keeping the old profile if that fails.
+
+        Returns True when a new profile is in place.
+        """
+        async with self._history_lock:
+            return await self._async_load_history(entity_id, keep_old=True)
+
+    async def _async_load_history(self, entity_id: str, keep_old: bool = False) -> bool:
+        """Read the history and replace the cache if there is enough of it.
+
+        ``keep_old``: on a failed or short read, leave a cached profile and its
+        labels as they are instead of marking it as the live-load fallback.
+        """
+        now = dt_util.now()
+        today_str = now.strftime("%Y-%m-%d")
+        away = self._away_entity()
 
         # Run blocking history fetch in thread pool using recorder's executor
         from homeassistant.components import recorder
@@ -203,9 +230,18 @@ class HistoryFetcher:
         _LOGGER.info("Fetching historical load data for entity: %s", entity_id)
 
         recorder_instance = recorder.get_instance(self.hass)
-        result = await recorder_instance.async_add_executor_job(
-            self._fetch_historical_data_sync, entity_id, now, away
-        )
+        try:
+            async with asyncio.timeout(HISTORY_READ_TIMEOUT):
+                result = await recorder_instance.async_add_executor_job(
+                    self._fetch_historical_data_sync, entity_id, now, away
+                )
+        except TimeoutError:
+            _LOGGER.warning(
+                "Load history read did not return in %.0f s; will try again",
+                HISTORY_READ_TIMEOUT,
+            )
+            # Keep any earlier profile: nothing was learned about it.
+            result, keep_old = {}, True
 
         hourly_avg_kw = result.get("combined_avg", {})
         sample_counts = result.get("combined_counts", {})
@@ -224,7 +260,8 @@ class HistoryFetcher:
             len(weekend_avg) if weekend_avg else 0,
         )
 
-        if hourly_avg_kw and len(hourly_avg_kw) >= 6:
+        loaded = bool(hourly_avg_kw) and len(hourly_avg_kw) >= 6
+        if loaded:
             # Store combined profile (backward compatibility)
             self._historical_load_cache = hourly_avg_kw
             self._historical_load_sample_counts = sample_counts
@@ -265,8 +302,9 @@ class HistoryFetcher:
                 profile_source,
             )
         else:
-            self._historical_load_source = "live_load_fallback"
-            self._profile_source = "live_load_fallback"
+            if not (keep_old and self._historical_load_cache):
+                self._historical_load_source = "live_load_fallback"
+                self._profile_source = "live_load_fallback"
             _LOGGER.debug(
                 "Using live load fallback (insufficient history: %s hours)",
                 len(hourly_avg_kw) if hourly_avg_kw else 0,
@@ -288,19 +326,7 @@ class HistoryFetcher:
                 if floor_kw is not None:
                     self._away_floor_kw = floor_kw
 
-        # NEW: Return enhanced result including HVAC-separated profiles
-        # If available, baseline and HVAC-separated profiles will be included.
-        # This keeps backward compatibility with existing callers.
-        result.setdefault("baseline_avg", {})
-        result.setdefault("baseline_counts", {})
-        result.setdefault("hvac_avg", {})
-        result.setdefault("hvac_counts", {})
-
-        return (
-            self._historical_load_cache,
-            self._historical_load_sample_counts,
-            self._historical_load_source,
-        )
+        return loaded
 
     def _fetch_historical_data_sync(
         self,
