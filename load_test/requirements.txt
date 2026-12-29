@@ -1,0 +1,2 @@
+# Home Assistant version of the load test: it should match the version people run. To bump it, change only this pin (the package version equals the HA version).
+pytest-homeassistant[bluetooth]==2026.12.3
