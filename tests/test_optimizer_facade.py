@@ -179,6 +179,16 @@ def test_run_inline_populates_initial_soc_pct():
     )
 
 
+def test_run_inline_mirrors_the_discharge_floor_including_away():
+    """The floor the published window outlook compares against is the plan's."""
+    data = CoordinatorData()
+    data.soc = 50.0
+    data.away_active = True
+    _run_inline_with(_summary_mock_result(), data, {"away_reserve": 40})
+
+    assert data.planner_discharge_floor_pct == 40.0
+
+
 def test_run_inline_trips_soc_underprepared_guardrail(caplog):
     """A live demand window with the pack far below target must trip the loud
     guardrail warning (the 2026-06-30 silent-failure mode)."""

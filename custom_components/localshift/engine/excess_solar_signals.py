@@ -196,6 +196,10 @@ class ExcessSolarSignalsEngine:
         data.load_shift_window_spare_kwh = (
             round(spare_kwh, 2) if spare_kwh is not None else None
         )
+        (
+            data.load_shift_window_battery_empty_at,
+            data.load_shift_window_plan_import_kwh,
+        ) = self._window_plan_outlook(data, now_dt, window_end)
 
         signal, recommended_kw, duration, reason, confidence = (
             self._compute_load_shift_signal(
@@ -301,6 +305,41 @@ class ExcessSolarSignalsEngine:
         if not now_dt < clock_end <= now_dt + WINDOW_MAX_SPAN:
             return None
         return clock_end
+
+    @staticmethod
+    def _window_plan_outlook(
+        data: CoordinatorData, now_dt: datetime, window_end: datetime | None
+    ) -> tuple[datetime | None, float | None]:
+        """When the plan empties the battery this window, and its grid import.
+
+        (None, None) is "don't know"; a plan that never empties is (None, kWh).
+        """
+        floor = data.planner_discharge_floor_pct
+        if (
+            window_end is None
+            or floor is None
+            or not data.plan_made  # a failed cycle leaves the old decisions
+            or data.optimizer_summary.get("stale_inputs")
+        ):
+            return None, None
+        slots: list[tuple[datetime, dict]] = []
+        for decision in data.optimizer_decisions:
+            if not decision.get("is_demand_window"):
+                continue
+            start = datetime.fromisoformat(decision["timestamp_iso"])
+            end = start + timedelta(minutes=decision["slot_interval_minutes"])
+            if end > now_dt and start < window_end:
+                slots.append((start, decision))
+        if not slots or slots[0][0] > now_dt:
+            return None, None
+        # A battery resting on its floor can read a fraction above it; the same
+        # 0.5 point allowance as engine/reason_codes.py.
+        floor += 0.5
+        at_floor = data.soc <= floor  # already there: the current slot matches
+        empty_at = next(
+            (t for t, d in slots if at_floor or d["predicted_soc_pct"] <= floor), None
+        )
+        return empty_at, round(sum(d["grid_import_kwh"] for _, d in slots), 2)
 
     @staticmethod
     def _window_spare_kwh(

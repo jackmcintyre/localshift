@@ -73,12 +73,16 @@ Other Home Assistant automations (a flexible-load queue, climate rules, anything
 | `recommended_additional_kw` | kW, rounded to 0.1 | Suggested change in load: positive on `INCREASE_LOAD`, `-1.0` on `REDUCE_LOAD`, `0.0` otherwise. |
 | `recommended_duration_minutes` | minutes | How long the recommendation is expected to hold; `0` when there is no recommendation. |
 | `window_spare_kwh` | float | Inside the demand window: energy left above the minimum SOC at the window's end, negative when short; null outside the window or when it cannot be computed. |
+| `window_battery_empty_at` | ISO 8601 time with offset | The start of the first plan slot in the current demand window at whose end the plan has the battery at its floor (the current slot if it is there now); null if it never gets there. |
+| `window_plan_import_kwh` | kWh, rounded to 0.01 | The plan's grid import from now to the end of the current window, current slot counted whole; `0.0` when none. |
 | `reduce_latched_until` | string | When a latched `REDUCE_LOAD` ends (ISO time), else null. It is read back after a restart so the reduction is not cut short. |
 | `signal_reason` | text | Human-readable explanation. For display only; the wording may change, so do not parse it. |
 | `signal_confidence` | `low`, `medium` or `high` | How much to trust the signal. |
 | `current_excess_rate_kw` | kW, rounded to 0.01 | Solar power currently surplus to the house load. |
 | `grid_charge_risk` | `true` / `false` | The current load, with nothing added, is forecast to need grid charging before the demand window. Derived from the forecast, never from battery state of charge alone. |
 | `safe_additional_load_kw` | kW, `0.0` to `5.0` | The largest extra continuous load tested (steps of 0.5 kW up to 4.0, then 5.0) that would not cause grid charging before the demand window. It assumes the load runs from now until the demand window starts, so it can read `0.0` for long stretches overnight. `5.0` means "5 kW or more". |
+
+**Reading the two `window_` plan attributes.** `window_battery_empty_at` null with a number in `window_plan_import_kwh` means the battery lasts the window. Both null means don't know (outside the demand window, manual override, no plan this cycle, stale Powerwall inputs, or no plan slot for the window). The plan is rebuilt about every minute, so the time can move, appear or go. The plan's floor is the minimum SOC (or the away reserve); it does not include a storm hold imposed by Tesla.
 
 ##### `binary_sensor.localshift_excess_solar_available`
 
