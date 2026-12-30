@@ -146,7 +146,9 @@ class TestLoadShiftSignalSensor:
     def test_latch_is_published_as_an_attribute(self):
         until = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
         mock_coordinator, _ = create_mock_coordinator_with_data(
-            load_shift_reduce_latched_until=until
+            load_shift_window_battery_empty_at=until,
+            load_shift_window_plan_import_kwh=1.02,
+            load_shift_reduce_latched_until=until,
         )
 
         attrs = LoadShiftSignalSensor(
@@ -154,6 +156,8 @@ class TestLoadShiftSignalSensor:
         ).extra_state_attributes
 
         assert attrs["reduce_latched_until"] == until.isoformat()
+        assert attrs["window_battery_empty_at"] == "2026-12-10T22:00:00+00:00"
+        assert attrs["window_plan_import_kwh"] == 1.02
 
     def test_no_latch_publishes_none(self):
         mock_coordinator, _ = create_mock_coordinator_with_data(

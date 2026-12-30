@@ -730,6 +730,8 @@ _outlook = attrgetter(
 EMPTIES = (30, 20.4, 20, 20)
 SECOND_SLOT = EVENING + timedelta(minutes=15)
 TOMORROW = [_slot(), *_outlook_plan((20, 20), EVENING + timedelta(days=1))]
+AWAY = {"planner_discharge_floor_pct": 40.0}
+STALE = {"optimizer_summary": {"stale_inputs": ["soc"]}}
 
 
 class TestWindowPlanOutlook:
@@ -738,18 +740,10 @@ class TestWindowPlanOutlook:
         [
             (_outlook_plan(EMPTIES), {}, (SECOND_SLOT, 1.02)),
             ([*_outlook_plan((60, 50)), *TOMORROW], {}, (None, 0.51)),
-            (
-                _outlook_plan((45, 40)),
-                {"planner_discharge_floor_pct": 40.0},
-                (SECOND_SLOT, 0.51),
-            ),
+            (_outlook_plan((45, 40)), AWAY, (SECOND_SLOT, 0.51)),
             (_outlook_plan((35, 30)), {"soc": 20.3}, (EVENING, 0.51)),
             (_outlook_plan(EMPTIES), {"plan_made": False}, (None, None)),
-            (
-                _outlook_plan(EMPTIES),
-                {"optimizer_summary": {"stale_inputs": ["soc"]}},
-                (None, None),
-            ),
+            (_outlook_plan(EMPTIES), STALE, (None, None)),
             (TOMORROW, {}, (None, None)),
             (_outlook_plan((20,), SECOND_SLOT), {}, (None, None)),
         ],
