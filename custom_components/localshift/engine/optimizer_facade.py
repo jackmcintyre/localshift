@@ -596,6 +596,9 @@ class OptimizerFacade:
         # machine, whose PROACTIVE_EXPORT reserve must stop where the plan does.
         export_floor_pct = float(getattr(optimizer_config, "export_floor_pct_now", 0.0))
         data.planner_export_floor_pct = export_floor_pct
+        data.planner_discharge_floor_pct = getattr(
+            optimizer_config, "discharge_floor_pct", None
+        )
         data.optimizer_summary["export_floor_pct"] = round(export_floor_pct, 1)
         data.optimizer_summary["hard_floor_suppressed_by_solar"] = bool(
             getattr(optimizer_config, "hard_floor_suppressed_by_solar", False)

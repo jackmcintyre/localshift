@@ -726,6 +726,9 @@ class ComputationEngine:
         """
         ctx = self._build_step_context()
         data.plan_made = False  # until the optimizer admits one (#1406)
+        # Cleared before the manual-override return, which skips the signals.
+        data.load_shift_window_battery_empty_at = None
+        data.load_shift_window_plan_import_kwh = None
 
         self._reset_daily_precharge_latch(data, ctx.today)
 

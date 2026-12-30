@@ -10,6 +10,7 @@ INCREASE_LOAD +5 kW for 60 minutes.
 from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
+from operator import attrgetter
 from unittest.mock import MagicMock
 
 import pytest
@@ -714,6 +715,68 @@ class TestDemandWindowSignal:
         assert data.load_shift_signal == "HOLD"
         assert data.load_shift_window_spare_kwh is None
         assert data.load_shift_reduce_latched_until is None
+
+
+def _outlook_plan(socs, start: datetime = EVENING) -> list[dict]:
+    plan = _window_plan(start, len(socs))
+    for slot, soc in zip(plan, socs, strict=True):
+        slot.update(predicted_soc_pct=soc, grid_import_kwh=0.254)
+    return plan
+
+
+_outlook = attrgetter(
+    "load_shift_window_battery_empty_at", "load_shift_window_plan_import_kwh"
+)
+EMPTIES = (30, 20.4, 20, 20)
+SECOND_SLOT = EVENING + timedelta(minutes=15)
+TOMORROW = [_slot(), *_outlook_plan((20, 20), EVENING + timedelta(days=1))]
+AWAY = {"planner_discharge_floor_pct": 40.0}
+STALE = {"optimizer_summary": {"stale_inputs": ["soc"]}}
+
+
+class TestWindowPlanOutlook:
+    @pytest.mark.parametrize(
+        ("plan", "overrides", "expected"),
+        [
+            (_outlook_plan(EMPTIES), {}, (SECOND_SLOT, 1.02)),
+            ([*_outlook_plan((60, 50)), *TOMORROW], {}, (None, 0.51)),
+            (_outlook_plan((45, 40)), AWAY, (SECOND_SLOT, 0.51)),
+            (_outlook_plan((35, 30)), {"soc": 20.3}, (EVENING, 0.51)),
+            (_outlook_plan(EMPTIES), {"plan_made": False}, (None, None)),
+            (_outlook_plan(EMPTIES), STALE, (None, None)),
+            (TOMORROW, {}, (None, None)),
+            (_outlook_plan((20,), SECOND_SLOT), {}, (None, None)),
+        ],
+        ids="empties lasts away at_floor failed stale tomorrow_only no_now".split(),
+    )
+    def test_outlook(self, window, plan, overrides, expected):
+        overrides = {"soc": 80.0, "planner_discharge_floor_pct": 20.0, **overrides}
+
+        assert _outlook(window(optimizer_decisions=plan, **overrides)) == expected
+
+    def test_outside_the_window_clears_and_the_signal_is_untouched(self, window, wired):
+        plan = _outlook_plan(EMPTIES)
+        with_outlook = window(
+            optimizer_decisions=plan, planner_discharge_floor_pct=20.0
+        )
+        without = window(optimizer_decisions=plan)
+
+        assert _outlook(without) == (None, None)
+        for field in ("signal", "reason", "recommended_kw", "window_spare_kwh"):
+            name = f"load_shift_{field}"
+            assert getattr(with_outlook, name) == getattr(without, name)
+        cleared = wired(data=with_outlook, demand_window_active=False)
+        assert _outlook(cleared) == (None, None)
+
+    def test_manual_override_clears_earlier_values(self, computation_engine):
+        data = CoordinatorData()
+        data.manual_override = True
+        data.load_shift_window_battery_empty_at = EVENING
+        data.load_shift_window_plan_import_kwh = 1.0
+
+        computation_engine.compute_derived_values(data)
+
+        assert _outlook(data) == (None, None)
 
 
 class TestWindowSignalDirect:

@@ -266,6 +266,8 @@ class CoordinatorData:
     # PROACTIVE_EXPORT reserve stops here so the hardware cannot drain past
     # what the plan holds back for the rest of the elevated-price period.
     planner_export_floor_pct: float = 0.0
+    # Plan's discharge floor (min SOC or away reserve); None: not known.
+    planner_discharge_floor_pct: float | None = None
     target_reached_today: bool = False
     # Local date the target latch was last reset. Drives a date-change reset in the
     # compute cycle that is immune to a missed midnight event (the latch's only other
@@ -318,6 +320,9 @@ class CoordinatorData:
     # #1390: REDUCE_LOAD, once set in a window, holds until this time (its end).
     load_shift_reduce_latched_until: datetime | None = None
     load_shift_window_short_since: datetime | None = None  # under the margin since
+    # The plan's view of the current window. Both None: don't know.
+    load_shift_window_battery_empty_at: datetime | None = None  # None: lasts
+    load_shift_window_plan_import_kwh: float | None = None
     grid_charge_risk: bool = False  # Current load alone forecast to grid charge
     current_excess_rate_kw: float = 0.0  # Current excess generation rate (Real-time)
 

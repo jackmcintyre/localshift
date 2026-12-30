@@ -52,6 +52,8 @@ The LocalShift integration provides sensors that forecast excess solar productio
 | `current_excess_rate_kw` | float | Current excess generation rate |
 | `grid_charge_risk` | bool | The current load, with nothing added, is forecast to need grid charging before the demand window, or the plan grid-charges before the window to reach its entry target |
 | `window_spare_kwh` | float | Inside the demand window: the energy left above the minimum SOC at the window's end, negative when the battery is estimated to fall short; null outside the window or when it cannot be computed |
+| `window_battery_empty_at` | string | When the plan has the battery at its floor in the current demand window (ISO time); null if it lasts or unknown |
+| `window_plan_import_kwh` | float | The plan's grid import to the end of the current window; null means unknown ([how to read the pair](ENTITY_REFERENCE.md#sensorlocalshift_load_shift_signal)) |
 | `reduce_latched_until` | string | When a latched `REDUCE_LOAD` ends (ISO time), else null; read back after a restart |
 | `time_until_signal_change_minutes` | int | When signal might change |
 

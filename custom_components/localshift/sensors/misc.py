@@ -80,6 +80,12 @@ class LoadShiftSignalSensor(LocalShiftSensorBase, RestoreEntity):
             "recommended_duration_minutes": d.load_shift_recommended_duration_minutes,
             "signal_reason": d.load_shift_reason,
             "window_spare_kwh": d.load_shift_window_spare_kwh,
+            "window_battery_empty_at": (
+                d.load_shift_window_battery_empty_at.isoformat()
+                if d.load_shift_window_battery_empty_at
+                else None
+            ),
+            "window_plan_import_kwh": d.load_shift_window_plan_import_kwh,
             "reduce_latched_until": (
                 d.load_shift_reduce_latched_until.isoformat()
                 if d.load_shift_reduce_latched_until
